@@ -36,6 +36,21 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
   const [arrivalPulseKey, setArrivalPulseKey] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const draggingRecentRef = useRef(false);
+  const dragResetTimerRef = useRef<number | null>(null);
+  const blurTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragResetTimerRef.current !== null) {
+        window.clearTimeout(dragResetTimerRef.current);
+        dragResetTimerRef.current = null;
+      }
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (currentTab === 'analyzer') {
@@ -140,7 +155,11 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                     if (shouldDelete) {
                       onDeleteRecentUrl(s.url);
                     }
-                    setTimeout(() => {
+                    if (dragResetTimerRef.current !== null) {
+                      window.clearTimeout(dragResetTimerRef.current);
+                    }
+                    dragResetTimerRef.current = window.setTimeout(() => {
+                      dragResetTimerRef.current = null;
                       draggingRecentRef.current = false;
                     }, 60);
                   }}
@@ -191,8 +210,22 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
           autoCapitalize="none"
           autoCorrect="off"
           value={value}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setTimeout(() => setFocused(false), 120)}
+          onFocus={() => {
+            if (blurTimerRef.current !== null) {
+              window.clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = null;
+            }
+            setFocused(true);
+          }}
+          onBlur={() => {
+            if (blurTimerRef.current !== null) {
+              window.clearTimeout(blurTimerRef.current);
+            }
+            blurTimerRef.current = window.setTimeout(() => {
+              blurTimerRef.current = null;
+              setFocused(false);
+            }, 120);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();

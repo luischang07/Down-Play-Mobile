@@ -10,6 +10,8 @@ import { formatDuration } from '../../analyzer/domain/timeRange';
 import { isEditableShortcutTarget } from '../../../shared/lib/keyboard';
 import { savePlayerVolume } from '../../../infrastructure/storage/playerVolume';
 import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
+import { LruMap } from '../../../shared/lib/lruMap';
+import { usePlaybackTime } from '../../../player/playbackTimeStore';
 
 export interface LyricsStageTrack extends LyricsTaskLike {
   thumbnail?: string;
@@ -35,12 +37,12 @@ interface LyricsStageProps {
 
 type Rgb = [number, number, number];
 const DEFAULT_RGB: Rgb = [58, 46, 72];
-const paletteCache = new Map<string, Rgb>();
+const paletteCache = new LruMap<string, Rgb>(50);
 
 type LyricsTranslateMode = 'original' | 'dual' | 'translated';
 const TRANSLATE_MODE_STORAGE_KEY = 'downplay_lyrics_translate_mode';
 const TRANSLATE_LANG_STORAGE_KEY = 'downplay_lyrics_translate_lang';
-const translatedLyricsCache = new Map<string, string[]>();
+const translatedLyricsCache = new LruMap<string, string[]>(50);
 
 function loadTranslateMode(): LyricsTranslateMode {
   try {
@@ -103,6 +105,40 @@ function shade([r, g, b]: Rgb, f: number): string {
 }
 
 const formatTime = (s: number) => formatDuration(s);
+
+const LyricsFullscreenProgressBar: React.FC<{
+  duration: number;
+  onSeek: (time: number) => void;
+}> = React.memo(({ duration, onSeek }) => {
+  const { currentTime, duration: storeDuration } = usePlaybackTime();
+  const effectiveDuration = duration > 0 ? duration : storeDuration;
+  const progress = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
+
+  return (
+    <div
+      className="h-1.5 rounded-full bg-white/20 cursor-pointer mb-3"
+      onClick={(e) => {
+        if (!effectiveDuration) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        onSeek(((e.clientX - rect.left) / rect.width) * effectiveDuration);
+      }}
+    >
+      <div className="h-full rounded-full bg-white" style={{ width: `${progress}%` }} />
+    </div>
+  );
+});
+LyricsFullscreenProgressBar.displayName = 'LyricsFullscreenProgressBar';
+
+const LyricsFullscreenTimeLabel: React.FC<{ duration: number }> = React.memo(({ duration }) => {
+  const { currentTime, duration: storeDuration } = usePlaybackTime();
+  const effectiveDuration = duration > 0 ? duration : storeDuration;
+  return (
+    <span className="text-xs font-mono text-white/70 w-24">
+      {formatTime(currentTime)} / {formatTime(effectiveDuration)}
+    </span>
+  );
+});
+LyricsFullscreenTimeLabel.displayName = 'LyricsFullscreenTimeLabel';
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
   ({ track, videoRef, embedded = false, isFullscreen: isFullscreenProp = false, controlsVisible: controlsVisibleProp, resumePromptTime = null, onPrevious, onNext, onClose, onToggleFullscreen, onOwnFullscreenChange, className = '' }, ref) => {
@@ -329,14 +365,15 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
     }, [videoRef, track.title]);
 
     // Shortcuts (standalone stage only)
+    const seekLyricsTo = lyrics.seekTo;
     useEffect(() => {
       if (embedded) return;
       const seekToTime = (target: number) => {
         const el = videoRef.current;
         const maxDur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
         const clamped = maxDur > 0 ? Math.max(0, Math.min(target, maxDur)) : Math.max(0, target);
-        if (typeof lyrics.seekTo === 'function') {
-          lyrics.seekTo(clamped);
+        if (typeof seekLyricsTo === 'function') {
+          seekLyricsTo(clamped);
         } else if (el) {
           el.currentTime = clamped;
         }
@@ -421,7 +458,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       };
       window.addEventListener('keydown', onKey);
       return () => window.removeEventListener('keydown', onKey);
-    }, [embedded, toggleFullscreen, onClose, resumePromptTime, videoRef, duration, lyrics]);
+    }, [embedded, toggleFullscreen, onClose, resumePromptTime, videoRef, duration, seekLyricsTo]);
 
     // Reset scroll & manual search state when switching tracks or loading lyrics
     useEffect(() => {
@@ -467,17 +504,18 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       });
     }, [track, searchResults, handleRunManualSearch]);
 
+    const applyManualLyricsFn = lyrics.applyManualLyrics;
     const handleApplyCandidate = useCallback(async (cand: LyricsSearchCandidate) => {
       setApplyingCandidateId(cand.id);
       try {
-        const ok = await lyrics.applyManualLyrics(cand.syncedLyrics);
+        const ok = await applyManualLyricsFn(cand.syncedLyrics);
         if (ok) {
           setSearchOpen(false);
         }
       } finally {
         setApplyingCandidateId(null);
       }
-    }, [lyrics]);
+    }, [applyManualLyricsFn]);
 
     const isFullscreenView = isOwnFullscreen;
     const isAnyFs = isAnyFullscreen || isFullscreenProp;
@@ -589,7 +627,6 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         translatedLines
       ]
     );
-    const progress = duration > 0 ? Math.min(100, (lyrics.currentTime / duration) * 100) : 0;
 
     const togglePlay = () => {
       const el = videoRef.current;
@@ -671,15 +708,14 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
           transition: 'background 0.6s ease'
         }}
       >
-        {/* Soft blurred artwork wash for texture */}
-        {track.thumbnail && (
-          <img
-            src={track.thumbnail}
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover scale-150 blur-3xl opacity-25 pointer-events-none"
-          />
-        )}
+        {/* Lightweight palette radial wash (avoids expensive mobile blur-3xl over scrolling lyrics) */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: `radial-gradient(85% 65% at 25% 20%, rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.34) 0%, transparent 72%)`,
+          }}
+        />
         <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
         {/* Top-right actions: offset ±0.5s, manual LRCLIB search, and standalone fullscreen/close */}
@@ -1039,20 +1075,9 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
             }`}
           >
             <div className="max-w-[1600px] mx-auto">
-            <div
-              className="h-1.5 rounded-full bg-white/20 cursor-pointer mb-3"
-              onClick={(e) => {
-                if (!duration) return;
-                const rect = e.currentTarget.getBoundingClientRect();
-                lyrics.seekTo(((e.clientX - rect.left) / rect.width) * duration);
-              }}
-            >
-              <div className="h-full rounded-full bg-white" style={{ width: `${progress}%` }} />
-            </div>
+            <LyricsFullscreenProgressBar duration={duration} onSeek={lyrics.seekTo} />
             <div className="flex items-center justify-between text-white">
-              <span className="text-xs font-mono text-white/70 w-24">
-                {formatTime(lyrics.currentTime)} / {formatTime(duration)}
-              </span>
+              <LyricsFullscreenTimeLabel duration={duration} />
               <div className="flex items-center gap-4">
                 {onPrevious && (
                   <button type="button" onClick={onPrevious} title={t.player.previousTitle} className="p-2 text-white/80 hover:text-white">

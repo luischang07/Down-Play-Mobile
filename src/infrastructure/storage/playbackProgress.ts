@@ -23,10 +23,63 @@ interface StoredMediaMetaEntry {
 
 let cachedStorageRef: Storage | null = null;
 const memoryMapCache = new Map<string, Record<string, any>>();
+const dirtyStorageKeys = new Set<string>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushListenersAttached = false;
+const FLUSH_DEBOUNCE_MS = 2000;
+
+function clearPendingFlushTimer(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
+
+function flushStorageKey(storage: Storage, storageKey: string): void {
+  dirtyStorageKeys.delete(storageKey);
+  const map = memoryMapCache.get(storageKey);
+  if (!map) return;
+  try {
+    storage.setItem(storageKey, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function flushPlaybackProgressWrites(): void {
+  clearPendingFlushTimer();
+  if (dirtyStorageKeys.size === 0) return;
+  const storage = getStorage();
+  if (!storage) {
+    dirtyStorageKeys.clear();
+    return;
+  }
+  const keys = Array.from(dirtyStorageKeys);
+  for (const key of keys) {
+    flushStorageKey(storage, key);
+  }
+}
+
+function ensureFlushListeners(): void {
+  if (flushListenersAttached || typeof window === 'undefined') return;
+  flushListenersAttached = true;
+  const onPageHide = () => flushPlaybackProgressWrites();
+  const onVisChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      flushPlaybackProgressWrites();
+    }
+  };
+  window.addEventListener('pagehide', onPageHide);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisChange);
+  }
+}
 
 function getStorage(): Storage | null {
   if (typeof localStorage === 'undefined') return null;
   if (cachedStorageRef !== localStorage) {
+    clearPendingFlushTimer();
+    dirtyStorageKeys.clear();
     memoryMapCache.clear();
     cachedStorageRef = localStorage;
   }
@@ -68,7 +121,8 @@ function readJsonMap<T>(storageKey: string): Record<string, T> {
 function writeJsonMap<T extends { updatedAt: number }>(
   storageKey: string,
   map: Record<string, T>,
-  maxEntries: number
+  maxEntries: number,
+  options: { immediate?: boolean } = {}
 ): void {
   try {
     const storage = getStorage();
@@ -85,7 +139,20 @@ function writeJsonMap<T extends { updatedAt: number }>(
       nextMap[k] = v;
     }
     memoryMapCache.set(storageKey, nextMap);
-    storage.setItem(storageKey, JSON.stringify(nextMap));
+
+    if (options.immediate || typeof window === 'undefined') {
+      flushStorageKey(storage, storageKey);
+      return;
+    }
+
+    ensureFlushListeners();
+    dirtyStorageKeys.add(storageKey);
+    if (flushTimer === null) {
+      flushTimer = setTimeout(() => {
+        flushTimer = null;
+        flushPlaybackProgressWrites();
+      }, FLUSH_DEBOUNCE_MS);
+    }
   } catch {
     // ignore storage quota errors
   }
@@ -105,7 +172,7 @@ export function loadPlaybackPosition(filePath?: string): SavedPlaybackEntry | nu
   ) {
     return null;
   }
-  return entry;
+  return { ...entry };
 }
 
 export function clearPlaybackPosition(filePath?: string): void {
@@ -115,7 +182,7 @@ export function clearPlaybackPosition(filePath?: string): void {
   const map = readJsonMap<SavedPlaybackEntry>(PLAYBACK_PROGRESS_KEY);
   if (key in map) {
     delete map[key];
-    writeJsonMap(PLAYBACK_PROGRESS_KEY, map, MAX_PROGRESS_ENTRIES);
+    writeJsonMap(PLAYBACK_PROGRESS_KEY, map, MAX_PROGRESS_ENTRIES, { immediate: true });
   }
 }
 
@@ -157,7 +224,7 @@ export function saveMediaIsMusic(filePath: string | undefined, isMusic: boolean)
     isMusic,
     updatedAt: Date.now()
   };
-  writeJsonMap(MEDIA_META_KEY, map, MAX_MEDIA_META_ENTRIES);
+  writeJsonMap(MEDIA_META_KEY, map, MAX_MEDIA_META_ENTRIES, { immediate: true });
 }
 
 export function resolveMediaIsMusic(

@@ -28,9 +28,10 @@ import { extractFirstHttpUrl } from '../../../shell/searchContext';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../../../shared/constants/app';
 import { isValidYouTubePreview } from '../../../shared/lib/safeUrl';
+import { LruSet } from '../../../shared/lib/lruMap';
 
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
-const seenAutoPastedUrls = new Set<string>();
+const seenAutoPastedUrls = new LruSet<string>(200);
 const MAX_BATCH_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const CLIPBOARD_BANNER_COPY: Record<string, { title: string; paste: string; fileTooLarge: string }> = {
@@ -709,6 +710,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <img
                     src={metadata.thumbnail}
                     alt={metadata.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                   {canPreviewYouTube && (
@@ -763,6 +766,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     <img
                       src={metadata.channelAvatar}
                       alt={metadata.uploader}
+                      loading="lazy"
+                      decoding="async"
                       className="w-7 h-7 rounded-full object-cover bg-white/10 flex-shrink-0"
                     />
                   ) : (
@@ -842,6 +847,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                             src={entry.thumbnail}
                             alt={entry.title}
                             loading="lazy"
+                            decoding="async"
                             className="w-10 h-6 rounded object-cover bg-black/40 flex-shrink-0"
                           />
                         )}

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { parseLrc, findActiveLrcIndex, LrcLine } from '../domain/lrcParser';
 import { clampLyricsOffset, loadLyricsOffset, saveLyricsOffset } from '../../../infrastructure/storage/lyricsOffset';
 import { isSafeLocalSidecarUrl } from '../../../shared/lib/safeUrl';
+import { LruMap } from '../../../shared/lib/lruMap';
+import { setPlaybackTime } from '../../../player/playbackTimeStore';
 
 export interface SyncedLyricsState {
   lines: LrcLine[];
   activeIndex: number;
-  currentTime: number;
   offsetSecs: number;
   loading: boolean;
   missing: boolean;
@@ -26,7 +27,7 @@ export interface LyricsTaskLike {
   channel?: string;
 }
 
-const lyricsCache = new Map<string, LrcLine[]>();
+const lyricsCache = new LruMap<string, LrcLine[]>(50);
 
 function notifyLyricsSaved(filePath?: string): void {
   if (!filePath || typeof window === 'undefined') return;
@@ -45,7 +46,7 @@ export function useSyncedLyrics({
   const [lines, setLines] = useState<LrcLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [missing, setMissing] = useState(false);
-  const [currentTime, setCurrentTime] = useState<number>(() => videoRef.current?.currentTime ?? 0);
+  const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [offsetSecs, setOffsetSecs] = useState<number>(() => loadLyricsOffset(task?.filePath));
   const [retryNonce, setRetryNonce] = useState(0);
 
@@ -54,19 +55,29 @@ export function useSyncedLyrics({
   const title = task?.title ?? '';
   const taskDuration = task?.duration;
   const prevFilePathRef = useRef<string | undefined>(filePath);
+  const linesRef = useRef<LrcLine[]>(lines);
+  linesRef.current = lines;
+  const offsetSecsRef = useRef<number>(offsetSecs);
+  offsetSecsRef.current = offsetSecs;
 
-  // Track playback time
+  // Track active lyric index directly from media events (only re-renders when active line changes)
   useEffect(() => {
     if (!enabled) return;
     const el = videoRef.current;
     const trackChanged = prevFilePathRef.current !== filePath;
     prevFilePathRef.current = filePath;
     if (trackChanged) {
-      setCurrentTime(0);
+      setActiveIndex(-1);
     }
     if (!el) return;
-    const sync = () => setCurrentTime(el.currentTime || 0);
-    const reset = () => setCurrentTime(0);
+    const sync = () => {
+      const t = el.currentTime || 0;
+      const nextIdx = findActiveLrcIndex(linesRef.current, Math.max(0, t + offsetSecsRef.current));
+      setActiveIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+    };
+    const reset = () => {
+      setActiveIndex((prev) => (prev === -1 ? prev : -1));
+    };
     if (!trackChanged) sync();
     el.addEventListener('timeupdate', sync);
     el.addEventListener('seeked', sync);
@@ -79,6 +90,14 @@ export function useSyncedLyrics({
       el.removeEventListener('emptied', reset);
     };
   }, [enabled, videoRef, filePath]);
+
+  // Recompute active index when lines or offset change
+  useEffect(() => {
+    if (!enabled) return;
+    const t = videoRef.current?.currentTime || 0;
+    const nextIdx = findActiveLrcIndex(lines, Math.max(0, t + offsetSecs));
+    setActiveIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+  }, [enabled, lines, offsetSecs, videoRef]);
 
   // Load lyrics
   useEffect(() => {
@@ -164,11 +183,6 @@ export function useSyncedLyrics({
     setOffsetSecs(loadLyricsOffset(filePath));
   }, [filePath]);
 
-  const activeIndex = useMemo(
-    () => findActiveLrcIndex(lines, Math.max(0, currentTime + offsetSecs)),
-    [lines, currentTime, offsetSecs]
-  );
-
   const nudgeOffset = useCallback(
     (deltaSecs: number) => {
       setOffsetSecs((prev) => saveLyricsOffset(filePath, clampLyricsOffset(prev + deltaSecs)));
@@ -204,7 +218,9 @@ export function useSyncedLyrics({
     (time: number) => {
       const el = videoRef.current;
       if (el) el.currentTime = time;
-      setCurrentTime(time);
+      setPlaybackTime(time);
+      const nextIdx = findActiveLrcIndex(linesRef.current, Math.max(0, time + offsetSecsRef.current));
+      setActiveIndex((prev) => (prev === nextIdx ? prev : nextIdx));
     },
     [videoRef]
   );
@@ -214,7 +230,6 @@ export function useSyncedLyrics({
   return {
     lines,
     activeIndex,
-    currentTime,
     offsetSecs,
     loading,
     missing,

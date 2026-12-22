@@ -210,11 +210,9 @@
 }
 
 .lyrics-popover {
-  background-color: color-mix(in srgb, var(--bg-card) 84%, transparent);
+  background-color: color-mix(in srgb, var(--bg-card) 96%, transparent);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 
 .lyrics-popover-subtle {

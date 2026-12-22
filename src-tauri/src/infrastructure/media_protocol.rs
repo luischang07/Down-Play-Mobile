@@ -5,8 +5,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 use tauri::http::{Request, Response, StatusCode, header};
 
-pub const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024; // 2 MB per range chunk
-const MAX_NON_RANGE_BYTES: u64 = 32 * 1024 * 1024; // 32 MB cap for non-Range responses
+pub const MAX_CHUNK_SIZE: u64 = 1024 * 1024; // 1 MB per range chunk
+const MAX_NON_RANGE_BYTES: u64 = 4 * 1024 * 1024; // 4 MB cap for non-Range responses
 
 pub const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "webm", "mkv", "mov", "avi"];
 pub const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
@@ -375,20 +375,49 @@ fn resolve_allowed_origin(request: &Request<Vec<u8>>) -> Result<&'static str, ()
         .ok_or(())
 }
 
-fn cors_builder(status: StatusCode, allowed_origin: &'static str) -> tauri::http::response::Builder {
+pub fn cache_control_for_path(path: &Path) -> &'static str {
+    let is_thumb_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("thumb_"));
+    let in_thumbs_dir = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("thumbs"));
+    if is_thumb_name && in_thumbs_dir && is_image_path_ext(path) {
+        "private, max-age=86400, immutable"
+    } else {
+        "no-store"
+    }
+}
+
+fn cors_builder_with_cache(
+    status: StatusCode,
+    allowed_origin: &'static str,
+    cache_control: &'static str,
+) -> tauri::http::response::Builder {
     Response::builder()
         .status(status)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allowed_origin)
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
         .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
-        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::CACHE_CONTROL, cache_control)
         .header(header::VARY, "Origin")
+}
+
+fn cors_builder(status: StatusCode, allowed_origin: &'static str) -> tauri::http::response::Builder {
+    cors_builder_with_cache(status, allowed_origin, "no-store")
 }
 
 pub fn handle_request<R: tauri::Runtime>(
     _ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
+    handle_request_sync(request)
+}
+
+pub fn handle_request_sync(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Ok(allowed_origin) = resolve_allowed_origin(&request) else {
         return Response::builder()
             .status(StatusCode::FORBIDDEN)
@@ -448,9 +477,10 @@ pub fn handle_request<R: tauri::Runtime>(
 
     let total = meta.len();
     let content_type = mime_type_for(&file_path);
+    let cache_control = cache_control_for_path(&file_path);
 
     if request.method() == tauri::http::Method::HEAD {
-        return cors_builder(StatusCode::OK, allowed_origin)
+        return cors_builder_with_cache(StatusCode::OK, allowed_origin, cache_control)
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, total.to_string())
             .header(header::ACCEPT_RANGES, "bytes")
@@ -478,7 +508,7 @@ pub fn handle_request<R: tauri::Runtime>(
                 .unwrap_or_default();
         }
 
-        return cors_builder(StatusCode::PARTIAL_CONTENT, allowed_origin)
+        return cors_builder_with_cache(StatusCode::PARTIAL_CONTENT, allowed_origin, cache_control)
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, len.to_string())
             .header(
@@ -499,7 +529,7 @@ pub fn handle_request<R: tauri::Runtime>(
                 .body(Vec::new())
                 .unwrap_or_default();
         }
-        return cors_builder(StatusCode::PARTIAL_CONTENT, allowed_origin)
+        return cors_builder_with_cache(StatusCode::PARTIAL_CONTENT, allowed_origin, cache_control)
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CONTENT_LENGTH, len.to_string())
             .header(header::CONTENT_RANGE, format!("bytes 0-{end}/{total}"))
@@ -515,7 +545,7 @@ pub fn handle_request<R: tauri::Runtime>(
             .unwrap_or_default();
     }
 
-    cors_builder(StatusCode::OK, allowed_origin)
+    cors_builder_with_cache(StatusCode::OK, allowed_origin, cache_control)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, total.to_string())
         .header(header::ACCEPT_RANGES, "bytes")
@@ -735,6 +765,59 @@ mod tests {
 
         // Deleting a strict subdirectory under a user root succeeds.
         assert!(canonicalize_deletable_subdir(&child_dir).is_some());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cache_control_for_path_caches_hashed_thumbs_and_no_stores_mutable_media() {
+        assert_eq!(
+            cache_control_for_path(Path::new("/app/cache/thumbs/thumb_0123456789abcdef.jpg")),
+            "private, max-age=86400, immutable"
+        );
+        assert_eq!(
+            cache_control_for_path(Path::new("/app/cache/thumbs/thumb_a3_0123456789abcdef.jpg")),
+            "private, max-age=86400, immutable"
+        );
+        assert_eq!(
+            cache_control_for_path(Path::new("/storage/emulated/0/Music/song.mp3")),
+            "no-store"
+        );
+        assert_eq!(
+            cache_control_for_path(Path::new("/storage/emulated/0/Music/thumb_cover.jpg")),
+            "no-store"
+        );
+        assert_eq!(
+            cache_control_for_path(Path::new("/app/cache/thumbs/other.jpg")),
+            "no-store"
+        );
+        assert_eq!(
+            cache_control_for_path(Path::new("/app/cache/thumbs/thumb_clip.mp4")),
+            "no-store"
+        );
+
+        let base = std::env::temp_dir().join(format!("downplay_cache_hdr_test_{}", std::process::id()));
+        let thumbs_dir = base.join("thumbs");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&thumbs_dir).unwrap();
+        let _ = register_trusted_internal_root(&thumbs_dir).unwrap();
+        let thumb_file = thumbs_dir.join("thumb_deadbeef.jpg");
+        std::fs::write(&thumb_file, b"\xFF\xD8\xFF\xD9").unwrap();
+
+        let url = to_local_media_url(&thumb_file);
+        let req = Request::builder()
+            .method("GET")
+            .uri(url)
+            .body(Vec::new())
+            .unwrap();
+        let resp = handle_request_sync(req);
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, max-age=86400, immutable")
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

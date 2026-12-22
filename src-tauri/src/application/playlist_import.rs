@@ -285,19 +285,22 @@ pub(crate) fn parse_clock_duration(raw: &str) -> Option<f64> {
     }
 }
 
-fn extract_script_json_blocks(html: &str, marker: &str) -> Vec<serde_json::Value> {
+fn extract_script_json_blocks_with_lower(
+    html: &str,
+    html_lower: &str,
+    marker: &str,
+) -> Vec<serde_json::Value> {
     let mut results = Vec::new();
-    let lower = html.to_ascii_lowercase();
     let marker_lower = marker.to_ascii_lowercase();
     let mut search_from = 0;
 
-    while let Some(pos) = lower[search_from..].find(&marker_lower) {
+    while let Some(pos) = html_lower[search_from..].find(&marker_lower) {
         let tag_start = search_from + pos;
         let Some(gt_rel) = html[tag_start..].find('>') else {
             break;
         };
         let content_start = tag_start + gt_rel + 1;
-        let Some(end_rel) = lower[content_start..].find("</script>") else {
+        let Some(end_rel) = html_lower[content_start..].find("</script>") else {
             break;
         };
         let json_str = html[content_start..content_start + end_rel].trim();
@@ -325,7 +328,8 @@ fn extract_og_title(html: &str) -> Option<String> {
 }
 
 pub fn parse_spotify_embed_html(html: &str) -> Result<ExternalPlaylist, String> {
-    let blocks = extract_script_json_blocks(html, "id=\"__NEXT_DATA__\"");
+    let html_lower = html.to_ascii_lowercase();
+    let blocks = extract_script_json_blocks_with_lower(html, &html_lower, "id=\"__NEXT_DATA__\"");
     let next_data = blocks
         .into_iter()
         .next()
@@ -644,12 +648,13 @@ fn collect_tracks_recursively(
 }
 
 pub fn parse_apple_music_html(html: &str) -> Result<ExternalPlaylist, String> {
-    for val in extract_script_json_blocks(html, "application/ld+json") {
+    let html_lower = html.to_ascii_lowercase();
+    for val in extract_script_json_blocks_with_lower(html, &html_lower, "application/ld+json") {
         if let Some(pl) = parse_ld_json_playlist(&val, "apple") {
             return Ok(pl);
         }
     }
-    for val in extract_script_json_blocks(html, "serialized-server-data") {
+    for val in extract_script_json_blocks_with_lower(html, &html_lower, "serialized-server-data") {
         let mut tracks = Vec::new();
         let mut seen = HashSet::new();
         collect_tracks_recursively(&val, &mut tracks, &mut seen);
@@ -668,7 +673,8 @@ pub fn parse_apple_music_html(html: &str) -> Result<ExternalPlaylist, String> {
 }
 
 pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
-    for val in extract_script_json_blocks(html, "application/ld+json") {
+    let html_lower = html.to_ascii_lowercase();
+    for val in extract_script_json_blocks_with_lower(html, &html_lower, "application/ld+json") {
         if let Some(pl) = parse_ld_json_playlist(&val, "amazon") {
             return Ok(pl);
         }
@@ -678,7 +684,7 @@ pub fn parse_amazon_music_html(html: &str) -> Result<ExternalPlaylist, String> {
         "id=\"__NEXT_DATA__\"",
         "type=\"application/json\"",
     ] {
-        for val in extract_script_json_blocks(html, marker) {
+        for val in extract_script_json_blocks_with_lower(html, &html_lower, marker) {
             let mut tracks = Vec::new();
             let mut seen = HashSet::new();
             collect_tracks_recursively(&val, &mut tracks, &mut seen);

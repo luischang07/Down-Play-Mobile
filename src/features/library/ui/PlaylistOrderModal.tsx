@@ -110,6 +110,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   const backdropMouseDownRef = useRef(false);
   const touchHoldCleanupRef = useRef<(() => void) | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
   const beginDragRef = useRef<(startIndex: number, startY: number, isTouch: boolean) => void>(() => {});
   const [editingPosIdx, setEditingPosIdx] = useState<number | null>(null);
   const [editingPosValue, setEditingPosValue] = useState('');
@@ -146,8 +147,14 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
   useEffect(() => {
     return () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       touchHoldCleanupRef.current?.();
       activeDragCleanupRef.current?.();
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
     };
   }, []);
 
@@ -190,6 +197,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     document.body.style.cursor = 'grabbing';
 
     const startScrollTop = container.scrollTop;
+    const containerRect = container.getBoundingClientRect();
     const rects = rowNodes.map((node) => node.getBoundingClientRect());
     const slotTops = rects.map((r) => r.top + startScrollTop);
     const slotMids = rects.map((r) => r.top + startScrollTop + r.height / 2);
@@ -217,7 +225,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
     rowNodes.forEach((node, idx) => {
       if (idx === startIndex) return;
-      node.style.willChange = 'transform';
       node.style.transition = prefersReducedMotion
         ? 'none'
         : 'transform 200ms var(--ease-out)';
@@ -247,6 +254,8 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
       if (targetIdx !== overIndex) {
         overIndex = targetIdx;
+        const viewTop = containerRect.top + container.scrollTop - slotStride;
+        const viewBottom = containerRect.bottom + container.scrollTop + slotStride;
         rowNodes.forEach((node, idx) => {
           if (idx === startIndex) return;
           let shift = 0;
@@ -255,6 +264,8 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
           } else if (startIndex > overIndex && idx >= overIndex && idx < startIndex) {
             shift = slotStride;
           }
+          const isVisible = slotTops[idx] >= viewTop && slotTops[idx] <= viewBottom;
+          node.style.willChange = shift !== 0 && isVisible ? 'transform' : '';
           node.style.transform = shift === 0 ? '' : `translate3d(0, ${shift}px, 0)`;
         });
       }
@@ -262,7 +273,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
     const tickAutoScroll = () => {
       if (dragIndexRef.current === null) return;
-      const containerRect = container.getBoundingClientRect();
       const edge = 44;
       let delta = 0;
       if (lastClientY < containerRect.top + edge) {
@@ -284,7 +294,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
 
     const handleMoveY = (clientY: number) => {
       updateDrag(clientY);
-      const containerRect = container.getBoundingClientRect();
       const edge = 44;
       if (
         (clientY < containerRect.top + edge || clientY > containerRect.bottom - edge) &&
@@ -352,10 +361,20 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
       draggedNode.style.transform = `translate3d(0, ${settleDy}px, 0) scale(1)`;
       draggedNode.style.boxShadow = '';
 
-      window.setTimeout(finishCleanup, 180);
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null;
+        finishCleanup();
+      }, 180);
     };
 
     activeDragCleanupRef.current = () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       detachListeners();
       finishCleanup();
     };
@@ -386,10 +405,28 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     const container = listRef.current;
     if (!container || mode !== 'visual' || isLoading) return;
 
+    // Non-passive listener ONLY on drag handles so the scroll container stays on the compositor thread
+    const onHandleTouchStart = (e: TouchEvent) => {
+      if (isSavingRef.current || dragIndexRef.current !== null || e.touches.length !== 1) return;
+      const handleEl = e.currentTarget as HTMLElement | null;
+      const rowEl = handleEl?.closest<HTMLElement>('[data-order-row]');
+      if (!rowEl) return;
+      const index = Number(rowEl.getAttribute('data-order-row'));
+      if (!Number.isInteger(index) || index < 0) return;
+      if (e.cancelable) e.preventDefault();
+      beginDragRef.current(index, e.touches[0].clientY, true);
+    };
+
+    const handles = Array.from(container.querySelectorAll<HTMLElement>('[data-drag-handle="true"]'));
+    for (const handle of handles) {
+      handle.addEventListener('touchstart', onHandleTouchStart, { passive: false });
+    }
+
+    // Passive listener on scroll container for long-press row reorder (never blocks native scroll)
     const onContainerTouchStart = (e: TouchEvent) => {
       if (isSavingRef.current || dragIndexRef.current !== null || e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
-      if (!target || target.closest('button, input, textarea, a')) return;
+      if (!target || target.closest('button, input, textarea, a, [data-drag-handle="true"]')) return;
       const rowEl = target.closest<HTMLElement>('[data-order-row]');
       if (!rowEl) return;
       const index = Number(rowEl.getAttribute('data-order-row'));
@@ -399,13 +436,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
       const startX = touch.clientX;
       const startY = touch.clientY;
       let latestY = startY;
-      const isHandle = Boolean(target.closest('[data-drag-handle="true"]'));
-
-      if (isHandle) {
-        if (e.cancelable) e.preventDefault();
-        beginDragRef.current(index, startY, true);
-        return;
-      }
 
       touchHoldCleanupRef.current?.();
       let cancelled = false;
@@ -449,12 +479,15 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
       window.addEventListener('touchcancel', cancelHold);
     };
 
-    container.addEventListener('touchstart', onContainerTouchStart, { passive: false });
+    container.addEventListener('touchstart', onContainerTouchStart, { passive: true });
     return () => {
+      for (const handle of handles) {
+        handle.removeEventListener('touchstart', onHandleTouchStart);
+      }
       container.removeEventListener('touchstart', onContainerTouchStart);
       touchHoldCleanupRef.current?.();
     };
-  }, [mode, isLoading]);
+  }, [mode, isLoading, rows.length]);
 
   const commitPositionInput = (fromIndex: number) => {
     const num = parseInt(editingPosValue, 10);
@@ -675,6 +708,8 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                           <img
                             src={row.thumbnail}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                             draggable={false}
                           />

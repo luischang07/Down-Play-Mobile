@@ -33,19 +33,29 @@ impl<R: Runtime, T: Manager<R>> DownPlayExt<R> for T {
     }
 }
 
+async fn run_blocking<T, F>(f: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| Error::Message(format!("Blocking task failed: {e}")))?
+}
+
 #[tauri::command]
 async fn get_public_dirs<R: Runtime>(app: AppHandle<R>) -> Result<PublicDirsResult> {
-    app.downplay().get_public_dirs()
+    run_blocking(move || app.downplay().get_public_dirs()).await
 }
 
 #[tauri::command]
 async fn check_storage_permission<R: Runtime>(app: AppHandle<R>) -> Result<StoragePermissionStatus> {
-    app.downplay().check_storage_permission()
+    run_blocking(move || app.downplay().check_storage_permission()).await
 }
 
 #[tauri::command]
 async fn request_storage_permission<R: Runtime>(app: AppHandle<R>) -> Result<StoragePermissionStatus> {
-    app.downplay().request_storage_permission()
+    run_blocking(move || app.downplay().request_storage_permission()).await
 }
 
 const ALLOWED_SHARE_MEDIA_EXTS: &[&str] = &[
@@ -162,25 +172,28 @@ async fn open_login_browser<R: Runtime>(
     url: String,
 ) -> Result<LoginBrowserResult> {
     let (valid_provider, valid_url) = validate_login_browser_request(&provider, &url)?;
-    app.downplay().open_login_browser(LoginBrowserArgs {
-        provider: valid_provider,
-        url: valid_url,
+    run_blocking(move || {
+        app.downplay().open_login_browser(LoginBrowserArgs {
+            provider: valid_provider,
+            url: valid_url,
+        })
     })
+    .await
 }
 
 #[tauri::command]
 async fn clear_login_browser_data<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    app.downplay().clear_login_browser_data()
+    run_blocking(move || app.downplay().clear_login_browser_data()).await
 }
 
 #[tauri::command]
 async fn get_youtube_cookie_status<R: Runtime>(app: AppHandle<R>) -> Result<YoutubeCookieStatus> {
-    app.downplay().get_youtube_cookie_status()
+    run_blocking(move || app.downplay().get_youtube_cookie_status()).await
 }
 
 #[tauri::command]
 async fn sign_out_youtube<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    app.downplay().sign_out_youtube()
+    run_blocking(move || app.downplay().sign_out_youtube()).await
 }
 
 #[tauri::command]
@@ -188,33 +201,36 @@ async fn update_playback_state<R: Runtime>(
     app: AppHandle<R>,
     payload: PlaybackStatePayload,
 ) -> Result<()> {
-    app.downplay().update_playback_state(payload)
+    run_blocking(move || app.downplay().update_playback_state(payload)).await
 }
 
 #[tauri::command]
 async fn stop_playback_service<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    app.downplay().stop_playback_service()
+    run_blocking(move || app.downplay().stop_playback_service()).await
 }
 
 #[tauri::command]
 async fn share_file<R: Runtime>(app: AppHandle<R>, path: String) -> Result<()> {
-    let valid_path = validate_share_file_path(&path)?;
-    app.downplay().share_file(valid_path)
+    run_blocking(move || {
+        let valid_path = validate_share_file_path(&path)?;
+        app.downplay().share_file(valid_path)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn get_initial_shared_url<R: Runtime>(app: AppHandle<R>) -> Result<InitialSharedUrlResult> {
-    app.downplay().get_initial_shared_url()
+    run_blocking(move || app.downplay().get_initial_shared_url()).await
 }
 
 #[tauri::command]
 async fn read_clipboard<R: Runtime>(app: AppHandle<R>) -> Result<ClipboardTextResult> {
-    app.downplay().read_clipboard()
+    run_blocking(move || app.downplay().read_clipboard()).await
 }
 
 #[tauri::command]
 async fn get_network_status<R: Runtime>(app: AppHandle<R>) -> Result<NetworkStatus> {
-    app.downplay().get_network_status()
+    run_blocking(move || app.downplay().get_network_status()).await
 }
 
 #[tauri::command]
@@ -223,35 +239,38 @@ async fn set_fullscreen<R: Runtime>(
     enabled: bool,
     landscape: Option<bool>,
 ) -> Result<()> {
-    app.downplay()
-        .set_fullscreen(enabled, landscape.unwrap_or(true))
+    let is_landscape = landscape.unwrap_or(true);
+    run_blocking(move || app.downplay().set_fullscreen(enabled, is_landscape)).await
 }
 
 #[tauri::command]
 async fn exit_app<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    app.downplay().exit_app()
+    run_blocking(move || app.downplay().exit_app()).await
 }
 
 #[tauri::command]
 async fn pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<PickFolderResult> {
-    let res = app.downplay().pick_folder()?;
-    if let Some(ref p) = res.path {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            let pb = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
-            if let Ok(mut list) = picked_folders().write() {
-                if !list.iter().any(|existing| existing == &pb) {
-                    list.push(pb);
+    run_blocking(move || {
+        let res = app.downplay().pick_folder()?;
+        if let Some(ref p) = res.path {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                let pb = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+                if let Ok(mut list) = picked_folders().write() {
+                    if !list.iter().any(|existing| existing == &pb) {
+                        list.push(pb);
+                    }
                 }
             }
         }
-    }
-    Ok(res)
+        Ok(res)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn open_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Result<()> {
-    app.downplay().open_folder(path)
+    run_blocking(move || app.downplay().open_folder(path)).await
 }
 
 #[tauri::command]
@@ -259,7 +278,7 @@ async fn update_download_notification<R: Runtime>(
     app: AppHandle<R>,
     payload: DownloadNotificationPayload,
 ) -> Result<()> {
-    app.downplay().update_download_notification(payload)
+    run_blocking(move || app.downplay().update_download_notification(payload)).await
 }
 
 #[tauri::command]
@@ -268,18 +287,19 @@ async fn enter_pip<R: Runtime>(
     aspect_w: Option<u32>,
     aspect_h: Option<u32>,
 ) -> Result<()> {
-    app.downplay()
-        .enter_pip(aspect_w.unwrap_or(16), aspect_h.unwrap_or(9))
+    let w = aspect_w.unwrap_or(16);
+    let h = aspect_h.unwrap_or(9);
+    run_blocking(move || app.downplay().enter_pip(w, h)).await
 }
 
 #[tauri::command]
 async fn set_auto_pip<R: Runtime>(app: AppHandle<R>, enabled: bool) -> Result<()> {
-    app.downplay().set_auto_pip(enabled)
+    run_blocking(move || app.downplay().set_auto_pip(enabled)).await
 }
 
 #[tauri::command]
 async fn set_status_bar_style<R: Runtime>(app: AppHandle<R>, light: bool) -> Result<()> {
-    app.downplay().set_status_bar_style(light)
+    run_blocking(move || app.downplay().set_status_bar_style(light)).await
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {

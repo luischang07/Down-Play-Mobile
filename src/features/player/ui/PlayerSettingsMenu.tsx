@@ -160,7 +160,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                 maxHeight: `${anchorPos.maxHeight}px`,
                 transformOrigin: anchorPos.origin,
               }}
-              className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll bg-[#101726]/95 border border-white/15 rounded-2xl shadow-2xl backdrop-blur-xl z-[95] text-xs text-white animate-dropdown-in"
+              className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll bg-[#101726]/[0.96] border border-white/15 rounded-2xl shadow-2xl z-[95] text-xs text-white animate-dropdown-in"
             >
           {settingsView === 'main' && (
             <div className="py-1.5">

@@ -136,12 +136,12 @@ export const ToastStack: React.FC<ToastStackProps> = ({
                 transition:
                   'transform 360ms var(--ease-out), opacity 280ms var(--ease-out)'
               }}
-              className={`dark-surface flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl shadow-2xl border backdrop-blur-xl ${
+              className={`dark-surface flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl shadow-2xl border ${
                 visibleToasts.length > 1 && !isExpanded ? 'cursor-pointer' : ''
               } ${
                 item.type === 'success'
-                  ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
-                  : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+                  ? 'bg-emerald-950/[0.96] border-emerald-500/40 text-emerald-200'
+                  : 'bg-rose-950/[0.96] border-rose-500/40 text-rose-200'
               }`}
             >
               {item.type === 'success' ? (

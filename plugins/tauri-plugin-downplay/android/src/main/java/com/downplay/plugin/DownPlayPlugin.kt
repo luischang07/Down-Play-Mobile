@@ -2,9 +2,6 @@ package com.downplay.plugin
 
 import android.app.Activity
 import android.app.DownloadManager
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
@@ -17,7 +14,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Rational
 import android.webkit.WebView
-import androidx.core.app.NotificationCompat
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -34,9 +31,11 @@ import app.tauri.plugin.Plugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.WeakReference
 
 @InvokeArg
 class YtDlpExecArgs {
@@ -132,9 +131,6 @@ class StatusBarStyleArgs {
 class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
         private const val REQ_PICK_FOLDER = 9103
-        private const val DOWNLOAD_CHANNEL_ID = "downplay_downloads"
-        private const val DOWNLOAD_PROGRESS_NOTIF_ID = 7002
-        private const val DOWNLOAD_DONE_NOTIF_ID = 7003
         private val SHAREABLE_EXTENSIONS = setOf(
             "mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "wma", "weba",
             "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "ts",
@@ -143,10 +139,10 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         )
 
         @Volatile
-        private var instance: DownPlayPlugin? = null
+        private var instance: WeakReference<DownPlayPlugin>? = null
 
         @Volatile
-        private var hostWebView: WebView? = null
+        private var hostWebView: WeakReference<WebView>? = null
 
         @Volatile
         var autoPipOnLeave: Boolean = false
@@ -158,12 +154,12 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         private var lastPipAspectH: Int = 9
 
         fun enterSystemPipFromHost() {
-            instance?.enterSystemPipInternal(lastPipAspectW, lastPipAspectH)
+            instance?.get()?.enterSystemPipInternal(lastPipAspectW, lastPipAspectH)
         }
 
         fun notifyPipModeChanged(active: Boolean) {
-            instance?.trigger("pip-mode-changed", JSObject().put("active", active))
-            val wv = hostWebView ?: return
+            instance?.get()?.trigger("pip-mode-changed", JSObject().put("active", active))
+            val wv = hostWebView?.get() ?: return
             wv.post {
                 val js = "window.dispatchEvent(new CustomEvent('downplay:pip-mode-changed',{detail:{active:$active}}));"
                 runCatching { wv.evaluateJavascript(js, null) }
@@ -171,7 +167,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         fun keepWebViewAliveInBackground() {
-            val wv = hostWebView ?: return
+            val wv = hostWebView?.get() ?: return
             wv.post {
                 runCatching {
                     wv.onResume()
@@ -181,11 +177,11 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent? = null) {
-            instance?.onHostActivityResult(requestCode, resultCode, data)
+            instance?.get()?.onHostActivityResult(requestCode, resultCode, data)
         }
 
         fun handleRequestPermissionsResult(requestCode: Int) {
-            instance?.onHostRequestPermissionsResult(requestCode)
+            instance?.get()?.onHostRequestPermissionsResult(requestCode)
         }
 
         fun resolveTreeUriToPath(uri: Uri): String? {
@@ -221,17 +217,16 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         super.load(webView)
-        instance = this
-        hostWebView = webView
-        scope.launch {
-            runCatching { YtDlpBridge.ensureInitialized(activity) }
-        }
+        instance = WeakReference(this)
+        hostWebView = WeakReference(webView)
         ShareIntentHandler.setListener { url ->
             trigger("shared-url", JSObject().put("url", url))
             val quoted = JSONObject.quote(url)
-            hostWebView?.post {
-                val js = "window.dispatchEvent(new CustomEvent('downplay:shared-url',{detail:{url:$quoted}}));"
-                runCatching { hostWebView?.evaluateJavascript(js, null) }
+            hostWebView?.get()?.let { wv ->
+                wv.post {
+                    val js = "window.dispatchEvent(new CustomEvent('downplay:shared-url',{detail:{url:$quoted}}));"
+                    runCatching { wv.evaluateJavascript(js, null) }
+                }
             }
         }
         PlaybackService.actionCallback = { action, posMs ->
@@ -240,11 +235,29 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             trigger("playback-action", obj)
             val quotedAction = JSONObject.quote(action)
             val posJson = posMs?.toString() ?: "null"
-            hostWebView?.post {
-                val js = "window.dispatchEvent(new CustomEvent('downplay:playback-action',{detail:{action:$quotedAction,positionMs:$posJson}}));"
-                runCatching { hostWebView?.evaluateJavascript(js, null) }
+            hostWebView?.get()?.let { wv ->
+                wv.post {
+                    val js = "window.dispatchEvent(new CustomEvent('downplay:playback-action',{detail:{action:$quotedAction,positionMs:$posJson}}));"
+                    runCatching { wv.evaluateJavascript(js, null) }
+                }
             }
         }
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        super.onDestroy(activity)
+        pendingFullscreenSensorRunnable?.let { this.activity.window?.decorView?.removeCallbacks(it) }
+        pendingFullscreenSensorRunnable = null
+        pendingLoginInvoke = null
+        pendingPermissionInvoke = null
+        pendingFolderInvoke = null
+        if (instance?.get() === this) {
+            instance = null
+            hostWebView = null
+            ShareIntentHandler.setListener(null)
+            PlaybackService.actionCallback = null
+        }
+        scope.cancel()
     }
 
     @Command
@@ -516,21 +529,22 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             putExtra(PlaybackService.EXTRA_HAS_PREVIOUS, args.hasPrevious)
             putExtra(PlaybackService.EXTRA_HAS_NEXT, args.hasNext)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !PlaybackService.isForegroundRunning) {
             ContextCompat.startForegroundService(activity, intent)
         } else {
-            activity.startService(intent)
+            val started = runCatching { activity.startService(intent) }.isSuccess
+            if (!started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { ContextCompat.startForegroundService(activity, intent) }
+            }
         }
         invoke.resolve()
     }
 
     @Command
     fun stopPlaybackService(invoke: Invoke) {
-        val intent = Intent(activity, PlaybackService::class.java).apply {
-            action = PlaybackService.ACTION_STOP_SERVICE
-            putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
-        }
-        activity.startService(intent)
+        PlaybackService.isActivelyPlaying = false
+        PlaybackService.isForegroundRunning = false
+        runCatching { activity.stopService(Intent(activity, PlaybackService::class.java)) }
         invoke.resolve()
     }
 
@@ -710,11 +724,8 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             }
         } else {
             DownloadService.isDownloading = false
-            val intent = Intent(activity, DownloadService::class.java).apply {
-                action = DownloadService.ACTION_STOP
-                putExtra(DownloadService.EXTRA_FINISHED_TITLE, args.finishedTitle)
-            }
-            runCatching { activity.startService(intent) }
+            runCatching { activity.stopService(Intent(activity, DownloadService::class.java)) }
+            DownloadService.postDoneNotification(activity, args.finishedTitle)
         }
         invoke.resolve()
     }

@@ -30,17 +30,19 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.MediaStyleNotificationHelper
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.net.ssl.HttpsURLConnection
 
 /**
  * Background Media3 [MediaSessionService] synced with the WebView media player.
@@ -55,6 +57,8 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_CMD = "cmd"
         const val CHANNEL_ID = "downplay_playback"
         const val NOTIFICATION_ID = 7001
+        private const val MAX_ARTWORK_BYTES = 5 * 1024 * 1024
+        private const val MAX_ARTWORK_DIM = 512
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -84,6 +88,9 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         var isActivelyPlaying: Boolean = false
+
+        @Volatile
+        var isForegroundRunning: Boolean = false
     }
 
     private var mediaSession: MediaSession? = null
@@ -94,7 +101,9 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    private var cachedArtworkUrl: String? = null
+    private var artworkJob: Job? = null
+    @Volatile
+    private var cachedArtworkKey: String? = null
     @Volatile
     private var cachedArtworkBitmap: Bitmap? = null
     @Volatile
@@ -105,6 +114,14 @@ class PlaybackService : MediaSessionService() {
     private var lastIsPlaying: Boolean = false
     private var lastHasPrev: Boolean = false
     private var lastHasNext: Boolean = false
+
+    private var notificationPosted: Boolean = false
+    private var lastNotifTitle: String? = null
+    private var lastNotifArtist: String? = null
+    private var lastNotifIsPlaying: Boolean? = null
+    private var lastNotifHasPrev: Boolean? = null
+    private var lastNotifHasNext: Boolean? = null
+    private var lastNotifArtworkKey: String? = null
     private val mainHandler by lazy { android.os.Handler(Looper.getMainLooper()) }
     private val repostNotificationRunnable = Runnable {
         if (lastIsPlaying || isActivelyPlaying) {
@@ -170,6 +187,13 @@ class PlaybackService : MediaSessionService() {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
                 mainHandler.removeCallbacks(repostNotificationRunnable)
+                artworkJob?.cancel()
+                artworkJob = null
+                cachedArtworkKey = null
+                cachedArtworkBitmap = null
+                cachedArtworkBytes = null
+                notificationPosted = false
+                isForegroundRunning = false
                 isActivelyPlaying = false
                 releaseWakeLock()
                 abandonAudioFocus()
@@ -195,11 +219,20 @@ class PlaybackService : MediaSessionService() {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Down-Play"
                 val artist = intent.getStringExtra(EXTRA_ARTIST) ?: ""
                 val artworkUrl = intent.getStringExtra(EXTRA_ARTWORK_URL)
+                val artworkKey = artworkUrl?.trim()?.takeIf { it.isNotEmpty() }
                 val durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
                 val positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
                 val isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
                 val hasPrev = intent.getBooleanExtra(EXTRA_HAS_PREVIOUS, false)
                 val hasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false)
+
+                val notifChanged = !notificationPosted ||
+                    title != lastNotifTitle ||
+                    artist != lastNotifArtist ||
+                    isPlaying != lastNotifIsPlaying ||
+                    hasPrev != lastNotifHasPrev ||
+                    hasNext != lastNotifHasNext ||
+                    artworkKey != lastNotifArtworkKey
 
                 lastTitle = title
                 lastArtist = artist
@@ -214,22 +247,23 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     releaseWakeLock()
                 }
+                maybeLoadArtwork(artworkUrl)
                 forwardingPlayer.applySnapshot(
                     title = title,
                     artist = artist,
-                    artworkUri = artworkUrl
-                        ?.trim()
-                        ?.takeIf { it.isNotBlank() && !isLocalMediaUrl(it) && it.startsWith("https://", ignoreCase = true) }
+                    artworkUri = artworkKey
+                        ?.takeIf { !isLocalMediaUrl(it) && it.startsWith("https://", ignoreCase = true) }
                         ?.let { Uri.parse(it) },
-                    artworkData = if (artworkUrl?.trim() == cachedArtworkUrl) cachedArtworkBytes else null,
+                    artworkData = if (artworkKey != null && artworkKey == cachedArtworkKey) cachedArtworkBytes else null,
                     durationMs = durationMs,
                     positionMs = positionMs,
                     isPlaying = isPlaying,
                     hasPrevious = hasPrev,
                     hasNext = hasNext
                 )
-                startForegroundWithNotification()
-                maybeLoadArtwork(artworkUrl)
+                if (notifChanged) {
+                    startForegroundWithNotification()
+                }
             }
         }
         return super.onStartCommand(intent, flags, startId)
@@ -241,6 +275,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(repostNotificationRunnable)
+        artworkJob?.cancel()
+        artworkJob = null
+        cachedArtworkKey = null
+        cachedArtworkBitmap = null
+        cachedArtworkBytes = null
+        notificationPosted = false
+        isForegroundRunning = false
         isActivelyPlaying = false
         releaseWakeLock()
         serviceScope.cancel()
@@ -275,17 +316,70 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun decodeScaledBitmap(file: File, maxDim: Int = 512): Bitmap? {
+    private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+        var sample = 1
+        while (width / sample > maxDim || height / sample > maxDim) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodeScaledBitmap(file: File, maxDim: Int = MAX_ARTWORK_DIM): Bitmap? {
         if (!file.isFile) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
-            sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
         }
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int = MAX_ARTWORK_DIM): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun downloadAndDecodeArtwork(urlStr: String, maxDim: Int = MAX_ARTWORK_DIM): Bitmap? {
+        val conn = (URL(urlStr).openConnection() as? HttpURLConnection) ?: return null
+        return try {
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 10_000
+            conn.instanceFollowRedirects = true
+            val status = conn.responseCode
+            if (status !in 200..299) return null
+            if (!conn.url.protocol.equals("https", ignoreCase = true)) return null
+            val contentLength = conn.contentLengthLong
+            if (contentLength > MAX_ARTWORK_BYTES) return null
+
+            val rawBytes = conn.inputStream.use { input ->
+                val initialCapacity = if (contentLength in 1..MAX_ARTWORK_BYTES) {
+                    contentLength.toInt()
+                } else {
+                    32 * 1024
+                }
+                val out = ByteArrayOutputStream(initialCapacity)
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_ARTWORK_BYTES) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            decodeScaledBitmap(rawBytes, maxDim)
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun isAllowedLocalArtworkFile(file: File): Boolean {
@@ -308,16 +402,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun maybeLoadArtwork(url: String?) {
-        val clean = url?.trim().takeIf { !it.isNullOrEmpty() }
-        if (clean == cachedArtworkUrl) return
-        cachedArtworkUrl = clean
-        if (clean == null) {
-            cachedArtworkBitmap = null
-            cachedArtworkBytes = null
-            return
-        }
-        serviceScope.launch {
-            val bmp = runCatching {
+        val clean = url?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == cachedArtworkKey) return
+        artworkJob?.cancel()
+        artworkJob = null
+        cachedArtworkKey = clean
+        cachedArtworkBitmap = null
+        cachedArtworkBytes = null
+        if (clean == null) return
+
+        artworkJob = serviceScope.launch {
+            val bmp = try {
                 val localPath = resolveLocalArtworkPath(clean)
                 if (localPath != null) {
                     val localFile = File(localPath)
@@ -327,28 +422,32 @@ class PlaybackService : MediaSessionService() {
                         null
                     }
                 } else if (clean.startsWith("https://", ignoreCase = true)) {
-                    val conn = URL(clean).openConnection() as? HttpsURLConnection
-                    conn?.apply {
-                        connectTimeout = 10_000
-                        readTimeout = 10_000
-                    }?.inputStream?.use { BitmapFactory.decodeStream(it) }
+                    downloadAndDecodeArtwork(clean)
                 } else {
                     null
                 }
-            }.getOrNull()
-            if (bmp != null && cachedArtworkUrl == clean) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (bmp != null && cachedArtworkKey == clean) {
                 val bytes = runCatching {
                     ByteArrayOutputStream().use { out ->
                         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
                         out.toByteArray()
                     }
                 }.getOrNull()
-                cachedArtworkBitmap = bmp
-                cachedArtworkBytes = bytes
-                android.os.Handler(Looper.getMainLooper()).post {
-                    runCatching {
-                        forwardingPlayer.updateArtwork(bytes)
-                        startForegroundWithNotification()
+                if (cachedArtworkKey == clean) {
+                    cachedArtworkBitmap = bmp
+                    cachedArtworkBytes = bytes
+                    mainHandler.post {
+                        if (cachedArtworkKey == clean) {
+                            runCatching {
+                                forwardingPlayer.updateArtwork(bytes)
+                                startForegroundWithNotification()
+                            }
+                        }
                     }
                 }
             }
@@ -450,6 +549,14 @@ class PlaybackService : MediaSessionService() {
         } else {
             startForeground(NOTIFICATION_ID, notif)
         }
+        lastNotifTitle = lastTitle
+        lastNotifArtist = lastArtist
+        lastNotifIsPlaying = lastIsPlaying
+        lastNotifHasPrev = lastHasPrev
+        lastNotifHasNext = lastHasNext
+        lastNotifArtworkKey = cachedArtworkKey
+        notificationPosted = true
+        isForegroundRunning = true
     }
 
     private fun ensureNotificationChannel() {

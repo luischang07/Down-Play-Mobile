@@ -7,6 +7,10 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -14,7 +18,11 @@ import java.net.Inet4Address
 import java.util.zip.ZipFile
 
 object YtDlpBridge {
+    internal const val YTDLP_CACHE_MAX_BYTES = 25L * 1024L * 1024L
+    internal const val YTDLP_CACHE_MAX_AGE_MS = 14L * 24L * 60L * 60L * 1000L
+
     private val initMutex = Mutex()
+    private val maintenanceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var initialized = false
 
@@ -28,16 +36,82 @@ object YtDlpBridge {
 
     suspend fun ensureInitialized(context: Context) {
         if (initialized) return
+        var didInit = false
+        val appCtx = context.applicationContext
         initMutex.withLock {
             if (!initialized) {
-                val appCtx = context.applicationContext
                 YoutubeDL.getInstance().init(appCtx)
                 FFmpeg.getInstance().init(appCtx)
                 initialized = true
+                didInit = true
             }
         }
-        // Pre-warm the Chromium V8 JS challenge bridge in the background (best-effort)
-        runCatching { V8ChallengeServer.ensureReady(context) }
+        if (didInit) {
+            scheduleCacheMaintenance(appCtx)
+        }
+    }
+
+    private fun scheduleCacheMaintenance(context: Context) {
+        val appCtx = context.applicationContext
+        maintenanceScope.launch {
+            runCatching { pruneYtDlpCache(appCtx) }
+            runCatching { MediaStoreBridge.pruneStagingCache(appCtx) }
+        }
+    }
+
+    fun pruneYtDlpCache(
+        context: Context,
+        maxBytes: Long = YTDLP_CACHE_MAX_BYTES,
+        maxAgeMs: Long = YTDLP_CACHE_MAX_AGE_MS
+    ): Int {
+        val cacheDir = File(context.applicationContext.cacheDir, "ytdlp-cache")
+        return pruneCacheDirectory(cacheDir, maxBytes, maxAgeMs)
+    }
+
+    internal fun pruneCacheDirectory(
+        rootDir: File,
+        maxBytes: Long = YTDLP_CACHE_MAX_BYTES,
+        maxAgeMs: Long = YTDLP_CACHE_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (!rootDir.isDirectory) return 0
+        val cutoffMs = nowMs - maxAgeMs
+        var deleted = 0
+        val remaining = ArrayList<File>()
+        rootDir.walkBottomUp().forEach { entry ->
+            if (entry == rootDir) return@forEach
+            if (entry.isFile) {
+                if (entry.lastModified() < cutoffMs) {
+                    if (runCatching { entry.delete() }.getOrDefault(false)) {
+                        deleted++
+                    }
+                } else {
+                    remaining.add(entry)
+                }
+            }
+        }
+
+        var totalBytes = remaining.sumOf { it.length() }
+        if (totalBytes > maxBytes) {
+            for (file in remaining.sortedBy { it.lastModified() }) {
+                if (totalBytes <= maxBytes) break
+                val size = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    totalBytes -= size
+                    deleted++
+                }
+            }
+        }
+
+        rootDir.walkBottomUp().forEach { entry ->
+            if (entry != rootDir && entry.isDirectory) {
+                val children = entry.listFiles()
+                if (children != null && children.isEmpty()) {
+                    runCatching { entry.delete() }
+                }
+            }
+        }
+        return deleted
     }
 
     data class ExecOutcome(
@@ -193,6 +267,7 @@ object YtDlpBridge {
             YoutubeDL.UpdateChannel.STABLE
         )
         runCatching { V8ChallengeServer.invalidate(appCtx) }
+        scheduleCacheMaintenance(appCtx)
         val ver = version(appCtx)
         return (status?.name ?: "DONE") to ver
     }

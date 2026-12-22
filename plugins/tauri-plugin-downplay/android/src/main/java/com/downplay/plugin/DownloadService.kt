@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 
 /**
@@ -30,12 +31,58 @@ class DownloadService : Service() {
         const val CHANNEL_ID = "downplay_downloads"
         const val PROGRESS_NOTIF_ID = 7002
         const val DONE_NOTIF_ID = 7003
+        private const val WAKELOCK_TIMEOUT_MS = 45L * 60L * 1000L
+        private const val WAKELOCK_RENEW_INTERVAL_MS = 60_000L
 
         @Volatile
         var isDownloading: Boolean = false
+
+        internal fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    val ch = NotificationChannel(
+                        CHANNEL_ID,
+                        "Downloads",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        setShowBadge(false)
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+            }
+        }
+
+        internal fun buildLaunchPendingIntent(context: Context): PendingIntent? {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+            return PendingIntent.getActivity(
+                context,
+                201,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        fun postDoneNotification(context: Context, finishedTitle: String?) {
+            val cleanTitle = finishedTitle?.trim()
+            if (cleanTitle.isNullOrEmpty()) return
+            val appCtx = context.applicationContext
+            ensureChannel(appCtx)
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val doneNotif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(cleanTitle)
+                .setContentText("Download complete")
+                .setAutoCancel(true)
+                .setSilent(true)
+                .setContentIntent(buildLaunchPendingIntent(appCtx))
+                .build()
+            runCatching { nm.notify(DONE_NOTIF_ID, doneNotif) }
+        }
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastWakeLockRenewMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -49,9 +96,9 @@ class DownloadService : Service() {
 
                 isDownloading = true
                 acquireWakeLock()
-                ensureChannel()
+                ensureChannel(this)
 
-                val contentIntent = buildLaunchPendingIntent()
+                val contentIntent = buildLaunchPendingIntent(this)
                 val subText = buildString {
                     if (activeCount > 1) append("($activeCount) ")
                     append("$progress%")
@@ -86,19 +133,7 @@ class DownloadService : Service() {
                 releaseWakeLock()
                 val finishedTitle = intent.getStringExtra(EXTRA_FINISHED_TITLE)?.trim()
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                if (!finishedTitle.isNullOrEmpty()) {
-                    ensureChannel()
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    val doneNotif = NotificationCompat.Builder(this, CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                        .setContentTitle(finishedTitle)
-                        .setContentText("Download complete")
-                        .setAutoCancel(true)
-                        .setSilent(true)
-                        .setContentIntent(buildLaunchPendingIntent())
-                        .build()
-                    runCatching { nm.notify(DONE_NOTIF_ID, doneNotif) }
-                }
+                postDoneNotification(this, finishedTitle)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -109,33 +144,8 @@ class DownloadService : Service() {
     override fun onDestroy() {
         isDownloading = false
         releaseWakeLock()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
-    }
-
-    private fun buildLaunchPendingIntent(): PendingIntent? {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
-        return PendingIntent.getActivity(
-            this,
-            201,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    "Downloads",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    setShowBadge(false)
-                }
-                nm.createNotificationChannel(ch)
-            }
-        }
     }
 
     private fun acquireWakeLock() {
@@ -145,10 +155,19 @@ class DownloadService : Service() {
                 setReferenceCounted(false)
             }
         }
-        wakeLock?.let { if (!it.isHeld) runCatching { it.acquire(4 * 60 * 60 * 1000L) } }
+        val now = SystemClock.elapsedRealtime()
+        wakeLock?.let { wl ->
+            if (!wl.isHeld || now - lastWakeLockRenewMs >= WAKELOCK_RENEW_INTERVAL_MS) {
+                runCatching {
+                    wl.acquire(WAKELOCK_TIMEOUT_MS)
+                    lastWakeLockRenewMs = now
+                }
+            }
+        }
     }
 
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) runCatching { it.release() } }
+        lastWakeLockRenewMs = 0L
     }
 }

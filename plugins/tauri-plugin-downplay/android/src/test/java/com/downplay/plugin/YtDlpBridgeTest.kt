@@ -1,8 +1,12 @@
 package com.downplay.plugin
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class YtDlpBridgeTest {
     @Test
@@ -84,5 +88,67 @@ class YtDlpBridgeTest {
         val split = YtDlpBridge.validateArgs(args)
         assertEquals(listOf("--dump-single-json", "--no-warnings"), split.options)
         assertEquals(listOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), split.urls)
+    }
+
+    @Test
+    fun prunesYtDlpCacheByAgeAndMaxBytes() {
+        val dir = Files.createTempDirectory("ytdlp-cache-test").toFile()
+        try {
+            val now = 1_700_000_000_000L
+            val oldFile = File(dir, "old.json").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(now - YtDlpBridge.YTDLP_CACHE_MAX_AGE_MS - 1_000L)
+            }
+            val midFile = File(dir, "mid.json").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(now - 60_000L)
+            }
+            val newFile = File(dir, "new.json").apply {
+                writeBytes(ByteArray(600))
+                setLastModified(now - 1_000L)
+            }
+
+            val deleted = YtDlpBridge.pruneCacheDirectory(
+                rootDir = dir,
+                maxBytes = 700L,
+                maxAgeMs = YtDlpBridge.YTDLP_CACHE_MAX_AGE_MS,
+                nowMs = now
+            )
+
+            assertEquals(2, deleted)
+            assertFalse(oldFile.exists())
+            assertFalse(midFile.exists())
+            assertTrue(newFile.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun prunesStaleStagingFilesOlderThan24Hours() {
+        val dir = Files.createTempDirectory("staging-cache-test").toFile()
+        try {
+            val now = 1_700_000_000_000L
+            val stale = File(dir, "orphan.part").apply {
+                writeBytes(ByteArray(128))
+                setLastModified(now - MediaStoreBridge.STAGING_MAX_AGE_MS - 1_000L)
+            }
+            val fresh = File(dir, "active.part").apply {
+                writeBytes(ByteArray(128))
+                setLastModified(now - 60_000L)
+            }
+
+            val deleted = MediaStoreBridge.pruneStaleFiles(
+                rootDir = dir,
+                maxAgeMs = MediaStoreBridge.STAGING_MAX_AGE_MS,
+                nowMs = now
+            )
+
+            assertEquals(1, deleted)
+            assertFalse(stale.exists())
+            assertTrue(fresh.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

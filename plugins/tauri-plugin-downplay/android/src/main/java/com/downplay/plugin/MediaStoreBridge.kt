@@ -21,6 +21,7 @@ import java.io.FileInputStream
 object MediaStoreBridge {
     const val REQ_STORAGE_PERMISSION = 4101
     const val REQ_DELETE_MEDIA = 4102
+    internal const val STAGING_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
     fun publicMusicDir(): File =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Down-Play")
@@ -33,6 +34,36 @@ object MediaStoreBridge {
 
     fun cacheStagingDir(context: Context): File =
         File(context.cacheDir, "staging")
+
+    fun pruneStagingCache(context: Context, maxAgeMs: Long = STAGING_MAX_AGE_MS): Int {
+        return pruneStaleFiles(cacheStagingDir(context), maxAgeMs)
+    }
+
+    internal fun pruneStaleFiles(
+        rootDir: File,
+        maxAgeMs: Long = STAGING_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (!rootDir.isDirectory) return 0
+        val cutoffMs = nowMs - maxAgeMs
+        var deleted = 0
+        rootDir.walkBottomUp().forEach { entry ->
+            if (entry == rootDir) return@forEach
+            if (entry.isFile) {
+                if (entry.lastModified() < cutoffMs) {
+                    if (runCatching { entry.delete() }.getOrDefault(false)) {
+                        deleted++
+                    }
+                }
+            } else if (entry.isDirectory) {
+                val children = entry.listFiles()
+                if (children != null && children.isEmpty() && entry.lastModified() < cutoffMs) {
+                    runCatching { entry.delete() }
+                }
+            }
+        }
+        return deleted
+    }
 
     internal fun isWithinDirectory(file: File, dir: File): Boolean {
         val canonicalFile = file.canonicalFile

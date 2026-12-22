@@ -1464,9 +1464,13 @@ pub async fn test_cookies(
     cookies_file: Option<&str>,
 ) -> CookieTestResult {
     let _read_guard = yt_dlp_lock().read().await;
-    let raw_file = cookies_file.map(str::trim).filter(|s| !s.is_empty());
+    let raw_file = cookies_file.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let (source, cookie_args) = if let Some(file_input) = raw_file {
-        let Some(valid_file) = validate_cookies_file(file_input) else {
+        let valid_file = tokio::task::spawn_blocking(move || validate_cookies_file(&file_input))
+            .await
+            .ok()
+            .flatten();
+        let Some(valid_file) = valid_file else {
             return CookieTestResult {
                 ok: false,
                 source: "file".to_string(),
@@ -1757,8 +1761,8 @@ pub fn parse_innertube_player_json(raw: &serde_json::Value) -> Option<VideoMetad
 }
 
 fn youtube_fast_info_client() -> Option<&'static reqwest::Client> {
-    static YT_FAST_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    YT_FAST_CLIENT
+    static YT_INFO_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    YT_INFO_CLIENT
         .get_or_init(|| {
             let policy = reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 3 {
@@ -1872,10 +1876,22 @@ pub async fn fetch_info(
         args.push("--extractor-args".to_string());
         args.push("youtube:player_skip=js".to_string());
     }
-    let has_browser_cookies =
-        cookies_file.and_then(validate_cookies_file).is_none()
-            && cookies_browser.and_then(validate_cookies_browser).is_some();
-    append_cookie_args(&mut args, cookies_file, cookies_browser);
+    let valid_cookies_file = match cookies_file.map(str::to_string) {
+        Some(raw) => tokio::task::spawn_blocking(move || validate_cookies_file(&raw))
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let valid_cookies_browser = cookies_browser.and_then(validate_cookies_browser);
+    let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
+    if let Some(ref file) = valid_cookies_file {
+        args.push("--cookies".into());
+        args.push(file.clone());
+    } else if let Some(browser) = valid_cookies_browser {
+        args.push("--cookies-from-browser".into());
+        args.push(browser.into());
+    }
     append_js_runtime_args(&mut args);
     args.push("--".to_string());
     args.push(clean_url);
@@ -2343,36 +2359,41 @@ async fn resolve_unique_output_template(
         return template.to_string();
     }
 
-    let candidate = PathBuf::from(&raw_path);
-    let check_path = if is_audio {
-        candidate.with_extension("mp3")
-    } else {
-        candidate.with_extension("mp4")
-    };
+    let template_owned = template.to_string();
+    tokio::task::spawn_blocking(move || {
+        let candidate = PathBuf::from(&raw_path);
+        let check_path = if is_audio {
+            candidate.with_extension("mp3")
+        } else {
+            candidate.with_extension("mp4")
+        };
 
-    if !check_path.exists() && !candidate.exists() {
-        cleanup_stale_temp_artifacts(&check_path.to_string_lossy());
-        return template.to_string();
-    }
-
-    let parent = candidate.parent().unwrap_or_else(|| Path::new("."));
-    let stem = candidate
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("video");
-
-    for n in 1..=999 {
-        let numbered_mp4 = parent.join(format!("{stem} ({n}).mp4"));
-        let numbered_mp3 = parent.join(format!("{stem} ({n}).mp3"));
-        if !numbered_mp4.exists() && !numbered_mp3.exists() {
-            return parent
-                .join(format!("{stem} ({n}).%(ext)s"))
-                .to_string_lossy()
-                .to_string();
+        if !check_path.exists() && !candidate.exists() {
+            cleanup_stale_temp_artifacts(&check_path.to_string_lossy());
+            return template_owned;
         }
-    }
 
-    template.to_string()
+        let parent = candidate.parent().unwrap_or_else(|| Path::new("."));
+        let stem = candidate
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("video");
+
+        for n in 1..=999 {
+            let numbered_mp4 = parent.join(format!("{stem} ({n}).mp4"));
+            let numbered_mp3 = parent.join(format!("{stem} ({n}).mp3"));
+            if !numbered_mp4.exists() && !numbered_mp3.exists() {
+                return parent
+                    .join(format!("{stem} ({n}).%(ext)s"))
+                    .to_string_lossy()
+                    .to_string();
+            }
+        }
+
+        template_owned
+    })
+    .await
+    .unwrap_or_else(|_| template.to_string())
 }
 
 /// Produces a filesystem-safe tag for temporary capture files, falling back to a unique
@@ -2520,11 +2541,20 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             options.output_dir.clone()
         };
 
-        let register_res = if use_staging {
-            crate::media_protocol::register_trusted_internal_root(Path::new(&raw_output_dir))
-        } else {
-            validate_and_register_download_output_dir(&app, Path::new(&raw_output_dir))
-        };
+        let app_reg = app.clone();
+        let raw_output_dir_reg = raw_output_dir.clone();
+        let cookies_file_raw = options.cookies_file.clone();
+        let (register_res, valid_cookies_file) = tokio::task::spawn_blocking(move || {
+            let reg = if use_staging {
+                crate::media_protocol::register_trusted_internal_root(Path::new(&raw_output_dir_reg))
+            } else {
+                validate_and_register_download_output_dir(&app_reg, Path::new(&raw_output_dir_reg))
+            };
+            let valid_cf = cookies_file_raw.as_deref().and_then(validate_cookies_file);
+            (reg, valid_cf)
+        })
+        .await
+        .unwrap_or_else(|e| (Err(format!("Error preparando directorio: {e}")), None));
         if let Err(err) = register_res {
             let _ = app.emit(
                 "download-error",
@@ -2541,10 +2571,6 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .cookies_browser
             .as_deref()
             .and_then(validate_cookies_browser);
-        let valid_cookies_file = options
-            .cookies_file
-            .as_deref()
-            .and_then(validate_cookies_file);
 
         let custom_stem = options.custom_title.as_deref().and_then(sanitize_filename);
         let is_audio = options.format == "audio";
@@ -2552,35 +2578,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         let escape_tpl = |s: &str| s.replace('%', "%%");
         let escaped_dir = escape_tpl(&output_dir);
-        let parent = Path::new(&output_dir);
         let ext = if is_audio { "mp3" } else { "mp4" };
-
-        let pick_free_stem_template = |stem: &str, prefer_raw_title: bool| -> String {
-            let initial = parent.join(format!("{stem}.{ext}"));
-            let escaped_stem = escape_tpl(stem);
-            if !initial.exists() {
-                let name = if prefer_raw_title {
-                    "%(title)s.%(ext)s".to_string()
-                } else {
-                    format!("{escaped_stem}.%(ext)s")
-                };
-                return Path::new(&escaped_dir).join(name).to_string_lossy().to_string();
-            }
-            for n in 1..=999 {
-                let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
-                let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
-                if !cand_mp4.exists() && !cand_mp3.exists() {
-                    return Path::new(&escaped_dir)
-                        .join(format!("{escaped_stem} ({n}).%(ext)s"))
-                        .to_string_lossy()
-                        .to_string();
-                }
-            }
-            Path::new(&escaped_dir)
-                .join(format!("{escaped_stem}.%(ext)s"))
-                .to_string_lossy()
-                .to_string()
-        };
 
         let known_stem = if custom_stem.is_none() {
             options.title.as_deref().and_then(sanitize_filename)
@@ -2588,10 +2586,47 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             None
         };
 
-        let unique_template = if let Some(ref stem) = custom_stem {
-            pick_free_stem_template(stem, false)
-        } else if let Some(ref stem) = known_stem {
-            pick_free_stem_template(stem, true)
+        let unique_template = if let Some((stem, prefer_raw_title)) = custom_stem
+            .clone()
+            .map(|s| (s, false))
+            .or_else(|| known_stem.clone().map(|s| (s, true)))
+        {
+            let output_dir_fs = output_dir.clone();
+            let escaped_dir_fs = escaped_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                let parent = Path::new(&output_dir_fs);
+                let initial = parent.join(format!("{stem}.{ext}"));
+                let escaped_stem = stem.replace('%', "%%");
+                if !initial.exists() {
+                    let name = if prefer_raw_title {
+                        "%(title)s.%(ext)s".to_string()
+                    } else {
+                        format!("{escaped_stem}.%(ext)s")
+                    };
+                    return Path::new(&escaped_dir_fs).join(name).to_string_lossy().to_string();
+                }
+                for n in 1..=999 {
+                    let cand_mp4 = parent.join(format!("{stem} ({n}).mp4"));
+                    let cand_mp3 = parent.join(format!("{stem} ({n}).mp3"));
+                    if !cand_mp4.exists() && !cand_mp3.exists() {
+                        return Path::new(&escaped_dir_fs)
+                            .join(format!("{escaped_stem} ({n}).%(ext)s"))
+                            .to_string_lossy()
+                            .to_string();
+                    }
+                }
+                Path::new(&escaped_dir_fs)
+                    .join(format!("{escaped_stem}.%(ext)s"))
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Path::new(&escaped_dir)
+                    .join("%(title)s.%(ext)s")
+                    .to_string_lossy()
+                    .to_string()
+            })
         } else {
             let raw_template = Path::new(&escaped_dir).join("%(title)s.%(ext)s");
             let raw_tpl_str = raw_template.to_string_lossy().to_string();
@@ -2611,13 +2646,18 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .path()
             .app_cache_dir()
             .unwrap_or_else(|_| PathBuf::from(&output_dir));
-        let _ = std::fs::create_dir_all(&capture_dir);
         let filepath_capture_file = capture_dir.join(format!(
             "downplay_fp_{}_{}.txt",
             std::process::id(),
             safe_task_tag
         ));
-        let _ = std::fs::remove_file(&filepath_capture_file);
+        let capture_dir_init = capture_dir.clone();
+        let capture_file_init = filepath_capture_file.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::create_dir_all(&capture_dir_init);
+            let _ = std::fs::remove_file(&capture_file_init);
+        })
+        .await;
 
         let mut args: Vec<String> = vec![
             "--no-warnings".into(),
@@ -2972,8 +3012,13 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     .unwrap_or(false);
 
                 if was_cancelled {
-                    let _ = std::fs::remove_file(&filepath_capture_file);
-                    cleanup_stale_temp_artifacts(&last_file_path);
+                    let cap_rm = filepath_capture_file.clone();
+                    let last_rm = last_file_path.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = std::fs::remove_file(&cap_rm);
+                        cleanup_stale_temp_artifacts(&last_rm);
+                    })
+                    .await;
                     let _ = app_clone.emit(
                         "download-cancelled",
                         DownloadCancelledPayload { task_id },
@@ -2989,45 +3034,60 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                     return None;
                 }
 
-                let captured_utf8_path = std::fs::read_to_string(&filepath_capture_file)
-                    .ok()
-                    .and_then(|raw| {
-                        raw.lines()
-                            .rev()
-                            .map(|l| l.trim().trim_matches('"'))
-                            .find(|l| !l.is_empty())
-                            .map(|l| l.to_string())
-                    })
-                    .unwrap_or_default();
-                let _ = std::fs::remove_file(&filepath_capture_file);
+                let cap_read = filepath_capture_file.clone();
+                let captured_utf8_path = tokio::task::spawn_blocking(move || {
+                    let path = std::fs::read_to_string(&cap_read)
+                        .ok()
+                        .and_then(|raw| {
+                            raw.lines()
+                                .rev()
+                                .map(|l| l.trim().trim_matches('"'))
+                                .find(|l| !l.is_empty())
+                                .map(|l| l.to_string())
+                        })
+                        .unwrap_or_default();
+                    let _ = std::fs::remove_file(&cap_read);
+                    path
+                })
+                .await
+                .unwrap_or_default();
 
                 match exec_res {
                     Ok(res) if res.code == 0 => {
-                        let (final_path, is_exact_path) = if !captured_utf8_path.is_empty()
-                            && Path::new(&captured_utf8_path).is_file()
-                        {
-                            (captured_utf8_path, true)
-                        } else if !printed_file_path.is_empty()
-                            && Path::new(&printed_file_path).is_file()
-                        {
-                            (printed_file_path, true)
-                        } else if !last_file_path.is_empty()
-                            && Path::new(&last_file_path).is_file()
-                        {
-                            (last_file_path, true)
-                        } else if let Some(newest) =
-                            find_newest_media_file(&output_dir_clone, is_audio)
-                        {
-                            (newest, false)
-                        } else {
-                            (output_dir_clone, false)
-                        };
+                        let out_dir_find = output_dir_clone.clone();
+                        let (final_path, is_exact_path) = tokio::task::spawn_blocking(move || {
+                            if !captured_utf8_path.is_empty()
+                                && Path::new(&captured_utf8_path).is_file()
+                            {
+                                (captured_utf8_path, true)
+                            } else if !printed_file_path.is_empty()
+                                && Path::new(&printed_file_path).is_file()
+                            {
+                                (printed_file_path, true)
+                            } else if !last_file_path.is_empty()
+                                && Path::new(&last_file_path).is_file()
+                            {
+                                (last_file_path, true)
+                            } else if let Some(newest) =
+                                find_newest_media_file(&out_dir_find, is_audio)
+                            {
+                                (newest, false)
+                            } else {
+                                (out_dir_find, false)
+                            }
+                        })
+                        .await
+                        .unwrap_or((output_dir_clone, false));
                         let is_music =
                             is_audio || parsed_meta.as_ref().map(|m| m.is_music).unwrap_or(false);
                         return Some((final_path, parsed_meta, is_music, used_cookies, is_exact_path));
                     }
                     Ok(res) if res.code == -2 => {
-                        cleanup_stale_temp_artifacts(&last_file_path);
+                        let last_rm = last_file_path.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            cleanup_stale_temp_artifacts(&last_rm);
+                        })
+                        .await;
                         let _ = app_clone.emit(
                             "download-cancelled",
                             DownloadCancelledPayload { task_id },
@@ -3051,7 +3111,11 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                                 continue;
                             }
                         }
-                        cleanup_stale_temp_artifacts(&last_file_path);
+                        let last_rm = last_file_path.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            cleanup_stale_temp_artifacts(&last_rm);
+                        })
+                        .await;
                         let msg = if res.stderr.trim().is_empty() {
                             format!("Descarga finalizó con código {}", res.code)
                         } else {
@@ -3239,26 +3303,33 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 }
             }
 
-            if is_exact_path && Path::new(&final_path).is_file() {
+            if is_exact_path {
                 let app_pub = app_done.clone();
                 let staged_path = final_path.clone();
                 let kind_str = if is_audio { "audio" } else { "video" }.to_string();
                 let subdir_pub = subdir_for_publish.clone();
-                if let Ok(Ok(published)) = tokio::task::spawn_blocking(move || {
+                if let Ok(Some(new_final_path)) = tokio::task::spawn_blocking(move || {
                     use tauri_plugin_downplay::{DownPlayExt, PublishMediaArgs};
-                    app_pub.downplay().publish_media(PublishMediaArgs {
-                        temp_path: staged_path,
-                        kind: kind_str,
-                        subdir: subdir_pub,
-                        public_storage,
-                    })
+                    if !Path::new(&staged_path).is_file() {
+                        return None;
+                    }
+                    let published = app_pub
+                        .downplay()
+                        .publish_media(PublishMediaArgs {
+                            temp_path: staged_path,
+                            kind: kind_str,
+                            subdir: subdir_pub,
+                            public_storage,
+                        })
+                        .ok()?;
+                    if let Some(parent_dir) = Path::new(&published.final_path).parent() {
+                        let _ = crate::media_protocol::register_existing_root(parent_dir);
+                    }
+                    Some(published.final_path)
                 })
                 .await
                 {
-                    final_path = published.final_path;
-                    if let Some(parent_dir) = Path::new(&final_path).parent() {
-                        let _ = crate::media_protocol::register_existing_root(parent_dir);
-                    }
+                    final_path = new_final_path;
                 }
             }
 

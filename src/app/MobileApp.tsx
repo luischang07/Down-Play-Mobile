@@ -103,6 +103,59 @@ function loadMinimizedPlayerSession(): PlaybackSessionState | null {
   }
 }
 
+const QUEUE_PERSIST_DEBOUNCE_MS = 1500;
+
+function serializePersistedQueue(tasks: DownloadTask[]): DownloadTask[] {
+  return tasks
+    .filter((t) => t.status !== 'completed')
+    .slice(0, MAX_PERSISTED_QUEUE_TASKS)
+    .map((task) => {
+      const {
+        emaSpeedBps: _emaSpeedBps,
+        remainingBytes: _remainingBytes,
+        speed: _speed,
+        eta: _eta,
+        stage: _stage,
+        etaSeconds: _etaSeconds,
+        ...persisted
+      } = task;
+      return persisted;
+    });
+}
+
+function computeQueueStructuralFingerprint(tasks: DownloadTask[]): string {
+  const parts: string[] = [];
+  let count = 0;
+  for (const t of tasks) {
+    if (t.status === 'completed') continue;
+    if (count >= MAX_PERSISTED_QUEUE_TASKS) break;
+    count++;
+    parts.push(
+      [
+        t.id,
+        t.status,
+        t.url,
+        t.title,
+        t.customTitle ?? '',
+        t.format,
+        t.quality,
+        t.qualityLabel ?? '',
+        t.codec ?? '',
+        t.outputSubdir ?? '',
+        t.clipStart ?? '',
+        t.clipEnd ?? '',
+        t.splitChapters ? '1' : '0',
+        t.subtitleLang ?? '',
+        t.error ?? '',
+        t.filePath ?? '',
+        t.channel ?? '',
+        t.playlistIndex ?? '',
+      ].join('\u001f')
+    );
+  }
+  return parts.join('\u001e');
+}
+
 function loadPersistedQueue(): DownloadTask[] {
   try {
     const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
@@ -245,6 +298,10 @@ export const MobileApp: React.FC = () => {
   const emaTrackerRef = useRef(new DownloadEmaTracker());
   const activeDownloadsRef = useRef<Set<string>>(new Set());
   const toastIdRef = useRef(1);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const lastPersistedQueueFingerprintRef = useRef<string | null>(null);
+  const queuePersistTimerRef = useRef<number | null>(null);
+  const queuePersistDirtyRef = useRef(false);
   const [globalSpeed, setGlobalSpeed] = useState('0.0 MB/s');
   const [globalEta, setGlobalEta] = useState('--:--');
 
@@ -288,14 +345,56 @@ export const MobileApp: React.FC = () => {
     PlatformService.setStatusBarStyle(isLightTheme);
   }, [resolvedTheme]);
 
-  useEffect(() => {
+  const flushPersistedQueue = useCallback(() => {
+    if (queuePersistTimerRef.current !== null) {
+      window.clearTimeout(queuePersistTimerRef.current);
+      queuePersistTimerRef.current = null;
+    }
+    if (!queuePersistDirtyRef.current) return;
+    queuePersistDirtyRef.current = false;
     try {
-      const toPersist = tasks.filter((t) => t.status !== 'completed').slice(0, MAX_PERSISTED_QUEUE_TASKS);
+      const toPersist = serializePersistedQueue(tasksRef.current);
       localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(toPersist));
     } catch {
       // ignore
     }
-  }, [tasks]);
+  }, []);
+
+  useEffect(() => {
+    const fingerprint = computeQueueStructuralFingerprint(tasks);
+    if (lastPersistedQueueFingerprintRef.current === null) {
+      lastPersistedQueueFingerprintRef.current = fingerprint;
+      return;
+    }
+    if (fingerprint === lastPersistedQueueFingerprintRef.current) {
+      return;
+    }
+    lastPersistedQueueFingerprintRef.current = fingerprint;
+    queuePersistDirtyRef.current = true;
+    if (queuePersistTimerRef.current !== null) {
+      window.clearTimeout(queuePersistTimerRef.current);
+    }
+    queuePersistTimerRef.current = window.setTimeout(() => {
+      queuePersistTimerRef.current = null;
+      flushPersistedQueue();
+    }, QUEUE_PERSIST_DEBOUNCE_MS);
+  }, [tasks, flushPersistedQueue]);
+
+  useEffect(() => {
+    const onPageHide = () => flushPersistedQueue();
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPersistedQueue();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisChange);
+      flushPersistedQueue();
+    };
+  }, [flushPersistedQueue]);
 
   useEffect(() => {
     if (!playbackSession) {
@@ -322,22 +421,57 @@ export const MobileApp: React.FC = () => {
     (message: string, type: 'success' | 'error' = 'success', durationMs?: number) => {
       const effectiveDuration = durationMs ?? (type === 'error' ? 12000 : 3500);
       const id = String(toastIdRef.current++);
-      setToasts((prev) => [
-        ...prev.slice(-3),
-        { id, message, type, createdAt: Date.now(), durationMs: effectiveDuration },
-      ]);
-      setTimeout(() => {
+      setToasts((prev) => {
+        const kept = prev.slice(-3);
+        const keptIds = new Set(kept.map((item) => item.id));
+        for (const item of prev) {
+          if (!keptIds.has(item.id)) {
+            const oldTimer = toastTimersRef.current.get(item.id);
+            if (oldTimer !== undefined) {
+              window.clearTimeout(oldTimer);
+              toastTimersRef.current.delete(item.id);
+            }
+          }
+        }
+        return [
+          ...kept,
+          { id, message, type, createdAt: Date.now(), durationMs: effectiveDuration },
+        ];
+      });
+      const timerId = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, effectiveDuration);
+      toastTimersRef.current.set(id, timerId);
     },
     []
   );
 
   const dismissToast = useCallback((id: string) => {
+    const timerId = toastTimersRef.current.get(id);
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const clearAllToasts = useCallback(() => setToasts([]), []);
+  const clearAllToasts = useCallback(() => {
+    for (const timerId of toastTimersRef.current.values()) {
+      window.clearTimeout(timerId);
+    }
+    toastTimersRef.current.clear();
+    setToasts([]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of toastTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
 
   const handleSaveSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -939,6 +1073,58 @@ export const MobileApp: React.FC = () => {
     }
   );
 
+  const handleClearCompleted = useCallback(
+    () => setTasks((prev) => prev.filter((t) => t.status !== 'completed')),
+    []
+  );
+  const handleClearCancelled = useCallback(
+    () => setTasks((prev) => prev.filter((t) => t.status !== 'cancelled')),
+    []
+  );
+  const handleCancelTask = useCallback((id: string) => PlatformService.cancelDownload(id), []);
+  const handlePauseTask = useCallback((id: string) => PlatformService.pauseDownload(id), []);
+  const handleResumeTask = useCallback(
+    (id: string) =>
+      setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'pending' } : t))),
+    []
+  );
+  const handleRetryTask = useCallback(
+    (id: string) =>
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, status: 'pending', error: undefined, progress: 0 } : t
+        )
+      ),
+    []
+  );
+  const handleRemoveTask = useCallback(
+    (id: string) => setTasks((prev) => prev.filter((t) => t.id !== id)),
+    []
+  );
+  const handleMoveTaskToTop = useCallback(
+    (id: string) => setTasks((prev) => movePendingTaskToTop(prev, id)),
+    []
+  );
+  const handleMoveTaskUp = useCallback(
+    (id: string) => setTasks((prev) => movePendingTaskStep(prev, id, -1)),
+    []
+  );
+  const handleMoveTaskDown = useCallback(
+    (id: string) => setTasks((prev) => movePendingTaskStep(prev, id, 1)),
+    []
+  );
+  const handleOpenLocation = useCallback(
+    (path?: string) => {
+      if (!path) return;
+      PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(msg || 'Unable to open folder', 'error');
+      });
+    },
+    [showToast]
+  );
+  const handleGoToAnalyzer = useCallback(() => navigateToTab('analyzer'), [navigateToTab]);
+
   const completedTasks = useMemo(
     () => tasks.filter((t) => t.status === 'completed'),
     [tasks]
@@ -1009,31 +1195,19 @@ export const MobileApp: React.FC = () => {
               queueSpeed={globalSpeed}
               queueEta={globalEta}
               maxConcurrentDownloads={settings.maxConcurrentDownloads}
-              onClearCompleted={() => setTasks((prev) => prev.filter((t) => t.status !== 'completed'))}
-              onClearCancelled={() => setTasks((prev) => prev.filter((t) => t.status !== 'cancelled'))}
-              onCancelTask={(id) => PlatformService.cancelDownload(id)}
-              onPauseTask={(id) => PlatformService.pauseDownload(id)}
-              onResumeTask={(id) =>
-                setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'pending' } : t)))
-              }
-              onRetryTask={(id) =>
-                setTasks((prev) =>
-                  prev.map((t) => (t.id === id ? { ...t, status: 'pending', error: undefined, progress: 0 } : t))
-                )
-              }
-              onRemoveTask={(id) => setTasks((prev) => prev.filter((t) => t.id !== id))}
-              onMoveTaskToTop={(id) => setTasks((prev) => movePendingTaskToTop(prev, id))}
-              onMoveTaskUp={(id) => setTasks((prev) => movePendingTaskStep(prev, id, -1))}
-              onMoveTaskDown={(id) => setTasks((prev) => movePendingTaskStep(prev, id, 1))}
-              onOpenLocation={(path) => {
-                if (!path) return;
-                PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
-                  const msg = err instanceof Error ? err.message : String(err);
-                  showToast(msg || 'Unable to open folder', 'error');
-                });
-              }}
+              onClearCompleted={handleClearCompleted}
+              onClearCancelled={handleClearCancelled}
+              onCancelTask={handleCancelTask}
+              onPauseTask={handlePauseTask}
+              onResumeTask={handleResumeTask}
+              onRetryTask={handleRetryTask}
+              onRemoveTask={handleRemoveTask}
+              onMoveTaskToTop={handleMoveTaskToTop}
+              onMoveTaskUp={handleMoveTaskUp}
+              onMoveTaskDown={handleMoveTaskDown}
+              onOpenLocation={handleOpenLocation}
               onPlayMedia={handlePlayMedia}
-              onGoToAnalyzer={() => navigateToTab('analyzer')}
+              onGoToAnalyzer={handleGoToAnalyzer}
             />
           </Suspense>
         )}

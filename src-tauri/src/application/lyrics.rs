@@ -598,20 +598,34 @@ pub async fn save_auto_lyrics_for_file(
     engine: Option<&dyn MediaEngine>,
     lyrics_cache_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    let lrc_existing = media_path.with_extension("lrc");
-    if lrc_existing.is_file() {
-        return Some(lrc_existing);
-    }
-
-    if let Some(cache_dir) = lyrics_cache_dir {
-        if let Some(cached) = read_cached_lrc_path(cache_dir, media_path) {
-            return Some(cached);
+    let media_buf = media_path.to_path_buf();
+    let cache_buf = lyrics_cache_dir.map(Path::to_path_buf);
+    if let Ok(Some(existing)) = tokio::task::spawn_blocking(move || {
+        let lrc_existing = media_buf.with_extension("lrc");
+        if lrc_existing.is_file() {
+            return Some(lrc_existing);
         }
+        if let Some(ref cache_dir) = cache_buf {
+            if let Some(cached) = read_cached_lrc_path(cache_dir, &media_buf) {
+                return Some(cached);
+            }
+        }
+        None
+    })
+    .await
+    {
+        return Some(existing);
     }
 
     let synced = match fetch_lrclib_synced_lyrics(track, artist, duration_secs).await {
         Some(s) => Some(s),
-        None => find_and_convert_sibling_vtt(media_path),
+        None => {
+            let media_vtt = media_path.to_path_buf();
+            tokio::task::spawn_blocking(move || find_and_convert_sibling_vtt(&media_vtt))
+                .await
+                .ok()
+                .flatten()
+        }
     }?;
 
     if let Some(eng) = engine {
@@ -619,7 +633,12 @@ pub async fn save_auto_lyrics_for_file(
     }
 
     if let Some(cache_dir) = lyrics_cache_dir {
-        if let Some(cached) = write_cached_lrc(cache_dir, media_path, &synced) {
+        let cache_dir_buf = cache_dir.to_path_buf();
+        let media_buf = media_path.to_path_buf();
+        if let Ok(Some(cached)) =
+            tokio::task::spawn_blocking(move || write_cached_lrc(&cache_dir_buf, &media_buf, &synced))
+                .await
+        {
             return Some(cached);
         }
     }
@@ -802,19 +821,28 @@ pub async fn fetch_yt_captions_fallback(
     cookies_file: Option<&str>,
     lyrics_cache_dir: Option<&Path>,
 ) -> Option<PathBuf> {
-    let lrc_existing = media_path.with_extension("lrc");
-    if lrc_existing.is_file() {
-        return Some(lrc_existing);
+    let media_check = media_path.to_path_buf();
+    let (existing_opt, tmp_dir) = tokio::task::spawn_blocking(move || {
+        let lrc_existing = media_check.with_extension("lrc");
+        if lrc_existing.is_file() {
+            return (Some(lrc_existing), PathBuf::new());
+        }
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "downplay_ytcaps_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        (None, tmp_dir)
+    })
+    .await
+    .ok()?;
+    if let Some(existing) = existing_opt {
+        return Some(existing);
     }
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "downplay_ytcaps_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    let _ = std::fs::create_dir_all(&tmp_dir);
     let output_tpl = tmp_dir.join("cap.%(ext)s");
 
     let mut args = vec![
@@ -830,7 +858,20 @@ pub async fn fetch_yt_captions_fallback(
         "-o".to_string(),
         output_tpl.to_string_lossy().to_string(),
     ];
-    crate::downloader::append_cookie_args(&mut args, cookies_file, cookies_browser);
+    let cookies_file_owned = cookies_file.map(str::to_string);
+    let cookies_browser_owned = cookies_browser.map(str::to_string);
+    let cookie_args = tokio::task::spawn_blocking(move || {
+        let mut extra = Vec::new();
+        crate::downloader::append_cookie_args(
+            &mut extra,
+            cookies_file_owned.as_deref(),
+            cookies_browser_owned.as_deref(),
+        );
+        extra
+    })
+    .await
+    .unwrap_or_default();
+    args.extend(cookie_args);
     args.push("--".to_string());
     args.push(url.to_string());
 
@@ -842,28 +883,44 @@ pub async fn fetch_yt_captions_fallback(
     .ok()
     .and_then(|r| r.ok());
 
-    let mut converted_lrc: Option<String> = None;
-    if output.is_some() {
-        if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("vtt")).unwrap_or(false) {
-                    if let Ok(content) = std::fs::read_to_string(&p) {
-                        if let Some(lrc) = parse_vtt_to_lrc(&content) {
-                            converted_lrc = Some(lrc);
-                            break;
+    let has_output = output.is_some();
+    let converted_lrc = tokio::task::spawn_blocking(move || {
+        let mut found: Option<String> = None;
+        if has_output {
+            if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("vtt"))
+                        .unwrap_or(false)
+                    {
+                        if let Ok(content) = std::fs::read_to_string(&p) {
+                            if let Some(lrc) = parse_vtt_to_lrc(&content) {
+                                found = Some(lrc);
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    let _ = std::fs::remove_dir_all(&tmp_dir);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        found
+    })
+    .await
+    .ok()
+    .flatten();
 
     let lrc_text = converted_lrc?;
     let _ = embed_lyrics_in_audio_async(engine, media_path, &lrc_text, lyrics_cache_dir).await;
     if let Some(cache_dir) = lyrics_cache_dir {
-        if let Some(cached) = write_cached_lrc(cache_dir, media_path, &lrc_text) {
+        let cache_dir_buf = cache_dir.to_path_buf();
+        let media_buf = media_path.to_path_buf();
+        if let Ok(Some(cached)) =
+            tokio::task::spawn_blocking(move || write_cached_lrc(&cache_dir_buf, &media_buf, &lrc_text))
+                .await
+        {
             return Some(cached);
         }
     }
@@ -1299,7 +1356,15 @@ pub async fn embed_lyrics_in_audio_async(
     lrc_text: &str,
     work_dir: Option<&Path>,
 ) -> bool {
-    let Some((meta_path, tmp_out, args)) = build_embed_lyrics_args(audio_path, lrc_text, work_dir) else {
+    let audio_buf = audio_path.to_path_buf();
+    let lrc_owned = lrc_text.to_string();
+    let work_buf = work_dir.map(Path::to_path_buf);
+    let Some((meta_path, tmp_out, args)) = tokio::task::spawn_blocking(move || {
+        build_embed_lyrics_args(&audio_buf, &lrc_owned, work_buf.as_deref())
+    })
+    .await
+    .ok()
+    .flatten() else {
         return false;
     };
     let ok = engine
@@ -1307,7 +1372,12 @@ pub async fn embed_lyrics_in_audio_async(
         .await
         .map(|r| r.code == 0)
         .unwrap_or(false);
-    finish_embed_lyrics(audio_path, &meta_path, &tmp_out, ok, None)
+    let audio_finish = audio_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        finish_embed_lyrics(&audio_finish, &meta_path, &tmp_out, ok, None)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 fn path_only_cache_hash(media_path: &Path) -> String {
@@ -1457,266 +1527,235 @@ fn decode_id3_text_frame(payload: &[u8]) -> Option<String> {
     clean_artist_tag(&raw)
 }
 
-/// Fast pure-Rust ID3v2 (`TPE1`/`TPE2`) artist reader for `.mp3` files.
-/// Fast pure-Rust check for embedded ID3v2 lyrics frames (`USLT`, `SYLT`, or `TXXX` lyrics) in `.mp3` files.
-pub fn has_embedded_mp3_lyrics(path: &Path) -> bool {
-    use std::io::Read;
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Mp3Id3Scan {
+    pub artist: Option<String>,
+    pub has_embedded_lyrics: bool,
+    pub cover: Option<Vec<u8>>,
+}
+
+const MAX_ID3_TAG_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ID3_TEXT_FRAME_BYTES: u64 = 256 * 1024;
+const MAX_ID3_COVER_FRAME_BYTES: u64 = 8 * 1024 * 1024;
+
+fn read_exact_or_eof<R: std::io::Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut total = 0usize;
+    while total < buf.len() {
+        match reader.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(total)
+}
+
+fn parse_synchsafe_u32(bytes: [u8; 4]) -> u64 {
+    (((bytes[0] & 0x7f) as u64) << 21)
+        | (((bytes[1] & 0x7f) as u64) << 14)
+        | (((bytes[2] & 0x7f) as u64) << 7)
+        | ((bytes[3] & 0x7f) as u64)
+}
+
+fn parse_apic_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    if payload.len() <= 16 {
+        return None;
+    }
+    let encoding = payload[0];
+    // Skip MIME type (null-terminated ASCII)
+    let mime_end = payload[1..].iter().position(|&b| b == 0)?;
+    let pic_type_idx = 1 + mime_end + 1;
+    if pic_type_idx >= payload.len() {
+        return None;
+    }
+    let desc_start = pic_type_idx + 1;
+    if desc_start >= payload.len() {
+        return None;
+    }
+    // Skip description (1-byte NUL for Latin-1/UTF-8, 2-byte NUL for UTF-16)
+    let img_start = if encoding == 1 || encoding == 2 {
+        let mut i = desc_start;
+        let mut found = None;
+        while i + 1 < payload.len() {
+            if payload[i] == 0 && payload[i + 1] == 0 {
+                found = Some(i + 2);
+                break;
+            }
+            i += 2;
+        }
+        found?
+    } else {
+        let rel = payload[desc_start..].iter().position(|&b| b == 0)?;
+        desc_start + rel + 1
+    };
+    if img_start < payload.len() && payload.len() - img_start > 16 {
+        Some(payload[img_start..].to_vec())
+    } else {
+        None
+    }
+}
+
+/// Single-pass pure-Rust ID3v2 (`v2.3`/`v2.4`) scanner for `.mp3` files.
+/// Reads frame headers incrementally using `read_exact_or_eof` (avoiding Android FUSE short reads)
+/// and `Seek`s past skipped/large `APIC` frames when `include_cover == false`.
+pub fn scan_mp3_id3_metadata(path: &Path, include_cover: bool) -> Mp3Id3Scan {
+    use std::io::{Seek, SeekFrom};
 
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
+        return Mp3Id3Scan::default();
     };
     if !ext.eq_ignore_ascii_case("mp3") {
-        return false;
+        return Mp3Id3Scan::default();
     }
 
     let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
+        return Mp3Id3Scan::default();
     };
     let mut header = [0u8; 10];
-    if file.read_exact(&mut header).is_err() || &header[0..3] != b"ID3" {
-        return false;
+    if read_exact_or_eof(&mut file, &mut header).ok() != Some(10) || &header[0..3] != b"ID3" {
+        return Mp3Id3Scan::default();
     }
     let ver = header[3];
     if ver != 3 && ver != 4 {
-        return false;
+        return Mp3Id3Scan::default();
     }
     let flags = header[5];
-    let tag_size = (((header[6] & 0x7f) as usize) << 21)
-        | (((header[7] & 0x7f) as usize) << 14)
-        | (((header[8] & 0x7f) as usize) << 7)
-        | ((header[9] & 0x7f) as usize);
+    let tag_size = parse_synchsafe_u32([header[6], header[7], header[8], header[9]]);
     if tag_size == 0 {
-        return false;
+        return Mp3Id3Scan::default();
     }
+    let tag_limit = tag_size.min(MAX_ID3_TAG_SCAN_BYTES);
 
-    let read_len = tag_size.min(512 * 1024);
-    let mut buf = vec![0u8; read_len];
-    let Ok(n) = file.read(&mut buf) else {
-        return false;
-    };
-    buf.truncate(n);
-
-    let mut pos = 0usize;
-    if (flags & 0x40) != 0 && buf.len() >= 4 {
-        let ext_size = if ver == 4 {
-            (((buf[0] & 0x7f) as usize) << 21)
-                | (((buf[1] & 0x7f) as usize) << 14)
-                | (((buf[2] & 0x7f) as usize) << 7)
-                | ((buf[3] & 0x7f) as usize)
+    let mut pos = 0u64;
+    if (flags & 0x40) != 0 && tag_limit >= 4 {
+        let mut ext_hdr = [0u8; 4];
+        if read_exact_or_eof(&mut file, &mut ext_hdr).ok() != Some(4) {
+            return Mp3Id3Scan::default();
+        }
+        let skip = if ver == 4 {
+            parse_synchsafe_u32(ext_hdr).saturating_sub(4)
         } else {
-            u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 4
+            u32::from_be_bytes(ext_hdr) as u64
         };
-        pos = ext_size.min(buf.len());
+        let total_ext = 4u64.saturating_add(skip);
+        if total_ext >= tag_limit {
+            return Mp3Id3Scan::default();
+        }
+        if skip > 0 && file.seek(SeekFrom::Current(skip as i64)).is_err() {
+            return Mp3Id3Scan::default();
+        }
+        pos = total_ext;
     }
 
-    while pos + 10 <= buf.len() {
-        let frame_id = &buf[pos..pos + 4];
-        if frame_id[0] == 0 {
+    let mut tpe1: Option<String> = None;
+    let mut tpe2: Option<String> = None;
+    let mut has_embedded_lyrics = false;
+    let mut cover: Option<Vec<u8>> = None;
+
+    let mut frame_hdr = [0u8; 10];
+    while pos + 10 <= tag_limit {
+        if read_exact_or_eof(&mut file, &mut frame_hdr).ok() != Some(10) {
             break;
         }
-        let frame_size = if ver == 4 {
-            (((buf[pos + 4] & 0x7f) as usize) << 21)
-                | (((buf[pos + 5] & 0x7f) as usize) << 14)
-                | (((buf[pos + 6] & 0x7f) as usize) << 7)
-                | ((buf[pos + 7] & 0x7f) as usize)
-        } else {
-            u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize
-        };
-        pos += 10;
-        if frame_size == 0 || pos + frame_size > buf.len() {
-            break;
-        }
-        if (frame_id == b"USLT" || frame_id == b"SYLT") && frame_size > 6 {
-            return true;
-        }
-        if frame_id == b"TXXX" && frame_size > 8 {
-            let payload = &buf[pos..pos + frame_size];
-            let lower = String::from_utf8_lossy(payload).to_ascii_lowercase();
-            if lower.contains("lyrics") {
-                return true;
-            }
-        }
-        pos += frame_size;
-    }
-    false
-}
-
-/// Extracts raw embedded album cover image bytes from an `.mp3` ID3v2 `APIC` frame in pure Rust.
-pub fn extract_mp3_id3_cover_image(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-
-    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
-    if ext != "mp3" {
-        return None;
-    }
-
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut header = [0u8; 10];
-    if file.read_exact(&mut header).is_err() || &header[0..3] != b"ID3" {
-        return None;
-    }
-    let ver = header[3];
-    if ver != 3 && ver != 4 {
-        return None;
-    }
-    let flags = header[5];
-    let tag_size = (((header[6] & 0x7f) as usize) << 21)
-        | (((header[7] & 0x7f) as usize) << 14)
-        | (((header[8] & 0x7f) as usize) << 7)
-        | ((header[9] & 0x7f) as usize);
-    if tag_size == 0 {
-        return None;
-    }
-
-    let read_len = tag_size.min(8 * 1024 * 1024);
-    let mut buf = vec![0u8; read_len];
-    let n = file.read(&mut buf).ok()?;
-    buf.truncate(n);
-
-    let mut pos = 0usize;
-    if (flags & 0x40) != 0 && buf.len() >= 4 {
-        let ext_size = if ver == 4 {
-            (((buf[0] & 0x7f) as usize) << 21)
-                | (((buf[1] & 0x7f) as usize) << 14)
-                | (((buf[2] & 0x7f) as usize) << 7)
-                | ((buf[3] & 0x7f) as usize)
-        } else {
-            u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 4
-        };
-        pos = ext_size.min(buf.len());
-    }
-
-    while pos + 10 <= buf.len() {
-        let frame_id = &buf[pos..pos + 4];
+        let frame_id = &frame_hdr[0..4];
         if frame_id[0] == 0 || !frame_id.iter().all(|b| b.is_ascii_alphanumeric()) {
             break;
         }
         let frame_size = if ver == 4 {
-            (((buf[pos + 4] & 0x7f) as usize) << 21)
-                | (((buf[pos + 5] & 0x7f) as usize) << 14)
-                | (((buf[pos + 6] & 0x7f) as usize) << 7)
-                | ((buf[pos + 7] & 0x7f) as usize)
+            parse_synchsafe_u32([frame_hdr[4], frame_hdr[5], frame_hdr[6], frame_hdr[7]])
         } else {
-            u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize
+            u32::from_be_bytes([frame_hdr[4], frame_hdr[5], frame_hdr[6], frame_hdr[7]]) as u64
         };
         pos += 10;
-        if frame_size == 0 || pos + frame_size > buf.len() {
+        if frame_size == 0 || pos.saturating_add(frame_size) > tag_limit {
             break;
         }
-        if frame_id == b"APIC" && frame_size > 16 {
-            let payload = &buf[pos..pos + frame_size];
-            let encoding = payload[0];
-            // Skip MIME type (null-terminated ASCII)
-            let mime_end = payload[1..].iter().position(|&b| b == 0)?;
-            let pic_type_idx = 1 + mime_end + 1;
-            if pic_type_idx >= payload.len() {
-                return None;
+
+        let mut consumed = false;
+        if frame_id == b"TPE1" && tpe1.is_none() && frame_size <= MAX_ID3_TEXT_FRAME_BYTES {
+            let mut payload = vec![0u8; frame_size as usize];
+            if read_exact_or_eof(&mut file, &mut payload).ok() != Some(payload.len()) {
+                break;
             }
-            let desc_start = pic_type_idx + 1;
-            if desc_start >= payload.len() {
-                return None;
+            consumed = true;
+            tpe1 = decode_id3_text_frame(&payload);
+        } else if frame_id == b"TPE2"
+            && tpe1.is_none()
+            && tpe2.is_none()
+            && frame_size <= MAX_ID3_TEXT_FRAME_BYTES
+        {
+            let mut payload = vec![0u8; frame_size as usize];
+            if read_exact_or_eof(&mut file, &mut payload).ok() != Some(payload.len()) {
+                break;
             }
-            // Skip description (1-byte NUL for Latin-1/UTF-8, 2-byte NUL for UTF-16)
-            let img_start = if encoding == 1 || encoding == 2 {
-                let mut i = desc_start;
-                let mut found = None;
-                while i + 1 < payload.len() {
-                    if payload[i] == 0 && payload[i + 1] == 0 {
-                        found = Some(i + 2);
-                        break;
-                    }
-                    i += 2;
-                }
-                found?
-            } else {
-                let rel = payload[desc_start..].iter().position(|&b| b == 0)?;
-                desc_start + rel + 1
-            };
-            if img_start < payload.len() && payload.len() - img_start > 16 {
-                return Some(payload[img_start..].to_vec());
+            consumed = true;
+            tpe2 = decode_id3_text_frame(&payload);
+        } else if frame_id == b"USLT" || frame_id == b"SYLT" {
+            if frame_size > 6 {
+                has_embedded_lyrics = true;
+            }
+        } else if frame_id == b"TXXX" && !has_embedded_lyrics && frame_size > 8 {
+            let read_len = frame_size.min(MAX_ID3_TEXT_FRAME_BYTES) as usize;
+            let mut payload = vec![0u8; read_len];
+            if read_exact_or_eof(&mut file, &mut payload).ok() != Some(read_len) {
+                break;
+            }
+            let lower = String::from_utf8_lossy(&payload).to_ascii_lowercase();
+            if lower.contains("lyrics") {
+                has_embedded_lyrics = true;
+            }
+            let remaining = frame_size - (read_len as u64);
+            if remaining > 0 && file.seek(SeekFrom::Current(remaining as i64)).is_err() {
+                break;
+            }
+            consumed = true;
+        } else if frame_id == b"APIC"
+            && include_cover
+            && cover.is_none()
+            && frame_size > 16
+            && frame_size <= MAX_ID3_COVER_FRAME_BYTES
+        {
+            let mut payload = vec![0u8; frame_size as usize];
+            if read_exact_or_eof(&mut file, &mut payload).ok() != Some(payload.len()) {
+                break;
+            }
+            consumed = true;
+            cover = parse_apic_payload(&payload);
+        }
+
+        if !consumed {
+            if file.seek(SeekFrom::Current(frame_size as i64)).is_err() {
+                break;
             }
         }
         pos += frame_size;
+
+        if tpe1.is_some() && has_embedded_lyrics && (!include_cover || cover.is_some()) {
+            break;
+        }
     }
-    None
+
+    Mp3Id3Scan {
+        artist: tpe1.or(tpe2),
+        has_embedded_lyrics,
+        cover,
+    }
 }
 
+/// Fast pure-Rust check for embedded ID3v2 lyrics frames (`USLT`, `SYLT`, or `TXXX` lyrics) in `.mp3` files.
+pub fn has_embedded_mp3_lyrics(path: &Path) -> bool {
+    scan_mp3_id3_metadata(path, false).has_embedded_lyrics
+}
+
+/// Extracts raw embedded album cover image bytes from an `.mp3` ID3v2 `APIC` frame in pure Rust.
+pub fn extract_mp3_id3_cover_image(path: &Path) -> Option<Vec<u8>> {
+    scan_mp3_id3_metadata(path, true).cover
+}
+
+/// Fast pure-Rust ID3v2 (`TPE1`/`TPE2`) artist reader for `.mp3` files.
 pub fn read_mp3_id3_artist(path: &Path) -> Option<String> {
-    use std::io::Read;
-
-    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
-    if ext != "mp3" {
-        return None;
-    }
-
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut header = [0u8; 10];
-    if file.read_exact(&mut header).is_err() {
-        return None;
-    }
-    if &header[0..3] != b"ID3" {
-        return None;
-    }
-    let ver = header[3];
-    if ver != 3 && ver != 4 {
-        return None;
-    }
-    let flags = header[5];
-    let tag_size = (((header[6] & 0x7f) as usize) << 21)
-        | (((header[7] & 0x7f) as usize) << 14)
-        | (((header[8] & 0x7f) as usize) << 7)
-        | ((header[9] & 0x7f) as usize);
-    if tag_size == 0 {
-        return None;
-    }
-
-    let read_len = tag_size.min(512 * 1024);
-    let mut buf = vec![0u8; read_len];
-    let n = file.read(&mut buf).ok()?;
-    buf.truncate(n);
-
-    let mut pos = 0usize;
-    if (flags & 0x40) != 0 && buf.len() >= 4 {
-        let ext_size = if ver == 4 {
-            (((buf[0] & 0x7f) as usize) << 21)
-                | (((buf[1] & 0x7f) as usize) << 14)
-                | (((buf[2] & 0x7f) as usize) << 7)
-                | ((buf[3] & 0x7f) as usize)
-        } else {
-            u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 4
-        };
-        pos = pos.saturating_add(ext_size);
-    }
-
-    let mut fallback_tpe2: Option<String> = None;
-    while pos + 10 <= buf.len() {
-        let frame_id = &buf[pos..pos + 4];
-        if frame_id == [0, 0, 0, 0] || !frame_id.iter().all(|b| b.is_ascii_alphanumeric()) {
-            break;
-        }
-        let frame_size = if ver == 4 {
-            (((buf[pos + 4] & 0x7f) as usize) << 21)
-                | (((buf[pos + 5] & 0x7f) as usize) << 14)
-                | (((buf[pos + 6] & 0x7f) as usize) << 7)
-                | ((buf[pos + 7] & 0x7f) as usize)
-        } else {
-            u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize
-        };
-        if frame_size == 0 || pos + 10 + frame_size > buf.len() {
-            break;
-        }
-        let payload = &buf[pos + 10..pos + 10 + frame_size];
-        if frame_id == b"TPE1" {
-            if let Some(artist) = decode_id3_text_frame(payload) {
-                return Some(artist);
-            }
-        } else if frame_id == b"TPE2" && fallback_tpe2.is_none() {
-            fallback_tpe2 = decode_id3_text_frame(payload);
-        }
-        pos += 10 + frame_size;
-    }
-
-    fallback_tpe2
+    scan_mp3_id3_metadata(path, false).artist
 }
 
 pub fn infer_artist_from_stem(stem: &str) -> Option<String> {
@@ -2220,6 +2259,64 @@ mod tests {
 
         let extracted = extract_mp3_id3_cover_image(&path);
         assert_eq!(extracted.as_deref(), Some(&fake_jpg[..]));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn scan_mp3_id3_metadata_extracts_all_in_single_pass_and_seeks_past_apic_when_excluded() {
+        let path = std::env::temp_dir().join(format!("downplay_single_pass_{}.mp3", std::process::id()));
+
+        // Build a large APIC frame (~600 KB, larger than the old 512 KB cap) BEFORE TPE1 and USLT
+        let mut fake_jpg = vec![0xFF, 0xD8, 0xFF, 0xE0];
+        fake_jpg.resize(600 * 1024, 0xAB);
+        fake_jpg.extend_from_slice(&[0xFF, 0xD9]);
+        let mut apic_payload = Vec::new();
+        apic_payload.push(0x00);
+        apic_payload.extend_from_slice(b"image/jpeg\0");
+        apic_payload.push(0x03);
+        apic_payload.push(0x00);
+        apic_payload.extend_from_slice(&fake_jpg);
+
+        let mut tpe1_payload = vec![3u8]; // UTF-8
+        tpe1_payload.extend_from_slice(b"Daft Punk - Topic\0");
+
+        let uslt_payload = b"\x00eng\x00[00:01.00] Around the world";
+
+        let append_frame = |buf: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]| {
+            buf.extend_from_slice(id);
+            buf.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&[0, 0]);
+            buf.extend_from_slice(payload);
+        };
+
+        let mut frames = Vec::new();
+        append_frame(&mut frames, b"APIC", &apic_payload);
+        append_frame(&mut frames, b"TPE1", &tpe1_payload);
+        append_frame(&mut frames, b"USLT", uslt_payload);
+
+        let tag_size = frames.len() as u32;
+        let syncsafe = [
+            ((tag_size >> 21) & 0x7f) as u8,
+            ((tag_size >> 14) & 0x7f) as u8,
+            ((tag_size >> 7) & 0x7f) as u8,
+            (tag_size & 0x7f) as u8,
+        ];
+        let mut bytes = Vec::with_capacity(10 + frames.len());
+        bytes.extend_from_slice(b"ID3\x03\x00\x00");
+        bytes.extend_from_slice(&syncsafe);
+        bytes.extend_from_slice(&frames);
+        std::fs::write(&path, &bytes).unwrap();
+
+        let fast_scan = scan_mp3_id3_metadata(&path, false);
+        assert_eq!(fast_scan.artist.as_deref(), Some("Daft Punk"));
+        assert!(fast_scan.has_embedded_lyrics);
+        assert!(fast_scan.cover.is_none());
+
+        let full_scan = scan_mp3_id3_metadata(&path, true);
+        assert_eq!(full_scan.artist.as_deref(), Some("Daft Punk"));
+        assert!(full_scan.has_embedded_lyrics);
+        assert_eq!(full_scan.cover.as_deref(), Some(&fake_jpg[..]));
+
         let _ = std::fs::remove_file(&path);
     }
 

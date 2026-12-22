@@ -40,6 +40,7 @@ import { RepeatMode } from '../features/player/ui/AudioPlayerBar';
 import { useLanguage } from '../app/providers/LanguageContext';
 import { VideoSlotRect } from './FloatingCorner';
 import { SegmentedPills } from '../shared/ui/SegmentedPills';
+import { getPlaybackTime, usePlaybackTime } from './playbackTimeStore';
 
 const LyricsStage = React.lazy(() =>
   import('../features/player/ui/LyricsStage').then((m) => ({ default: m.LyricsStage }))
@@ -47,13 +48,129 @@ const LyricsStage = React.lazy(() =>
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
+interface PlayerScrubberBarProps {
+  duration: number;
+  scrubTime: number | null;
+  isScrubbing: boolean;
+  onBeginScrub: (ratio: number) => void;
+  onMoveScrub: (ratio: number) => void;
+  onEndScrub: () => void;
+}
+
+const PlayerScrubberBar: React.FC<PlayerScrubberBarProps> = React.memo(
+  ({ duration, scrubTime, isScrubbing, onBeginScrub, onMoveScrub, onEndScrub }) => {
+    const { currentTime, duration: storeDuration } = usePlaybackTime();
+    const trackRef = useRef<HTMLDivElement | null>(null);
+    const activeRef = useRef(false);
+    const effectiveDuration = duration > 0 ? duration : storeDuration;
+    const displayTime = scrubTime !== null ? scrubTime : currentTime;
+    const progressPct =
+      effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayTime / effectiveDuration) * 100)) : 0;
+
+    const calcRatio = (clientX: number) => {
+      const el = trackRef.current;
+      if (!el) return 0;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    };
+
+    const handleEnd = () => {
+      if (!activeRef.current) return;
+      activeRef.current = false;
+      onEndScrub();
+    };
+
+    return (
+      <div
+        ref={trackRef}
+        data-scrubber="true"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          if (!effectiveDuration) return;
+          activeRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onBeginScrub(calcRatio(e.clientX));
+        }}
+        onPointerMove={(e) => {
+          if (!activeRef.current || !effectiveDuration) return;
+          onMoveScrub(calcRatio(e.clientX));
+        }}
+        onPointerUp={handleEnd}
+        onPointerCancel={handleEnd}
+        className="relative h-7 flex items-center cursor-pointer touch-none"
+      >
+        <div className="w-full h-1.5 rounded-full bg-white/30 overflow-hidden">
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: 'var(--accent-pink)',
+            }}
+          />
+        </div>
+        <div
+          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full shadow-md ${
+            isScrubbing ? 'w-4 h-4 scale-115' : 'w-3.5 h-3.5'
+          }`}
+          style={{
+            left: `${progressPct}%`,
+            backgroundColor: 'var(--accent-pink)',
+          }}
+        />
+      </div>
+    );
+  }
+);
+PlayerScrubberBar.displayName = 'PlayerScrubberBar';
+
+const PlayerTimeLabel: React.FC<{ duration: number; scrubTime: number | null }> = React.memo(
+  ({ duration, scrubTime }) => {
+    const { currentTime, duration: storeDuration } = usePlaybackTime();
+    const effectiveDuration = duration > 0 ? duration : storeDuration;
+    const displayTime = scrubTime !== null ? scrubTime : currentTime;
+    return (
+      <span className="font-mono text-[11px] text-white/90 ml-1 truncate">
+        {formatDuration(displayTime)} / {formatDuration(effectiveDuration)}
+      </span>
+    );
+  }
+);
+PlayerTimeLabel.displayName = 'PlayerTimeLabel';
+
+interface SubtitleOverlayWrapperProps {
+  cues: VttCue[];
+  subtitleStyle: SubtitleStyleConfig;
+  isFullscreen: boolean;
+  controlsVisible: boolean;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  onUpdateStyle: (patch: Partial<SubtitleStyleConfig>) => void;
+}
+
+const SubtitleOverlayWrapper: React.FC<SubtitleOverlayWrapperProps> = React.memo(
+  ({ cues, subtitleStyle, isFullscreen, controlsVisible, containerRef, onUpdateStyle }) => {
+    const { currentTime } = usePlaybackTime();
+    return (
+      <SubtitleOverlay
+        cues={cues}
+        currentTime={currentTime}
+        subtitleStyle={subtitleStyle}
+        isFullscreen={isFullscreen}
+        controlsVisible={controlsVisible}
+        containerRef={containerRef}
+        onUpdateStyle={onUpdateStyle}
+      />
+    );
+  }
+);
+SubtitleOverlayWrapper.displayName = 'SubtitleOverlayWrapper';
+
 interface PlayerSheetProps {
   task: DownloadTask;
   playlist: DownloadTask[];
   isAudio: boolean;
   isSystemPip?: boolean;
   isPlaying: boolean;
-  currentTime: number;
   duration: number;
   isShuffle: boolean;
   repeatMode: RepeatMode;
@@ -91,7 +208,6 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   isAudio,
   isSystemPip = false,
   isPlaying,
-  currentTime,
   duration,
   isShuffle,
   repeatMode,
@@ -145,7 +261,6 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const lastSubLangRef = useRef<string>('');
   const ownLyricsFullscreenRef = useRef(false);
 
-  const videoTrackRef = useRef<HTMLDivElement | null>(null);
   const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -247,50 +362,42 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     }
   }, [onStageRectChange]);
 
-  const scrubActiveRef = useRef(false);
-  const displayTime = scrubTime !== null ? scrubTime : currentTime;
-
-  const beginScrub = (ratio: number) => {
-    if (!duration) return;
-    const tSec = Math.max(0, Math.min(duration, ratio * duration));
-    scrubActiveRef.current = true;
-    setIsScrubbing(true);
-    setScrubTime(tSec);
-    pendingSeekTimeRef.current = tSec;
-    lastSeekCommitRef.current = performance.now();
-    onSeek(tSec);
-  };
-
-  const moveScrub = (ratio: number) => {
-    if (!scrubActiveRef.current || !duration) return;
-    const tSec = Math.max(0, Math.min(duration, ratio * duration));
-    setScrubTime(tSec);
-    pendingSeekTimeRef.current = tSec;
-    const now = performance.now();
-    if (now - lastSeekCommitRef.current >= 90) {
-      lastSeekCommitRef.current = now;
+  const beginScrub = useCallback(
+    (ratio: number) => {
+      if (!duration) return;
+      const tSec = Math.max(0, Math.min(duration, ratio * duration));
+      setIsScrubbing(true);
+      setScrubTime(tSec);
+      pendingSeekTimeRef.current = tSec;
+      lastSeekCommitRef.current = performance.now();
       onSeek(tSec);
-    }
-  };
+    },
+    [duration, onSeek]
+  );
 
-  const endScrub = () => {
-    if (!scrubActiveRef.current) return;
-    scrubActiveRef.current = false;
+  const moveScrub = useCallback(
+    (ratio: number) => {
+      if (!duration) return;
+      const tSec = Math.max(0, Math.min(duration, ratio * duration));
+      setScrubTime(tSec);
+      pendingSeekTimeRef.current = tSec;
+      const now = performance.now();
+      if (now - lastSeekCommitRef.current >= 90) {
+        lastSeekCommitRef.current = now;
+        onSeek(tSec);
+      }
+    },
+    [duration, onSeek]
+  );
+
+  const endScrub = useCallback(() => {
     setIsScrubbing(false);
     if (pendingSeekTimeRef.current !== null) {
       onSeek(pendingSeekTimeRef.current);
       pendingSeekTimeRef.current = null;
     }
     setScrubTime(null);
-  };
-
-  const calcStageTrackRatio = (clientX: number) => {
-    const el = videoTrackRef.current;
-    if (!el) return 0;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return 0;
-    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-  };
+  }, [onSeek]);
 
   useEffect(() => {
     measureStage();
@@ -483,7 +590,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      startTime: videoRef.current?.currentTime ?? currentTime,
+      startTime: videoRef.current?.currentTime ?? getPlaybackTime().currentTime,
       startScrollTop: sheetScrollRef.current?.scrollTop ?? 0,
       t: performance.now(),
       mode: 'pending',
@@ -609,7 +716,6 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     }
   };
 
-  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayTime / duration) * 100)) : 0;
   const hasNavigation = playlist.length > 1;
 
   const formatSignedDelta = (delta: number) => {
@@ -631,42 +737,14 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
         } bg-gradient-to-t from-black/85 via-black/45 to-transparent space-y-1.5`}
       >
         {/* Smooth scrubber inside stage (uses theme accent color!) */}
-        <div
-          ref={videoTrackRef}
-          data-scrubber="true"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            if (!duration) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            beginScrub(calcStageTrackRatio(e.clientX));
-          }}
-          onPointerMove={(e) => {
-            if (!scrubActiveRef.current || !duration) return;
-            moveScrub(calcStageTrackRatio(e.clientX));
-          }}
-          onPointerUp={endScrub}
-          onPointerCancel={endScrub}
-          className="relative h-7 flex items-center cursor-pointer touch-none"
-        >
-          <div className="w-full h-1.5 rounded-full bg-white/30 overflow-hidden">
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: 'var(--accent-pink)',
-              }}
-            />
-          </div>
-          <div
-            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full shadow-md ${
-              isScrubbing ? 'w-4 h-4 scale-115' : 'w-3.5 h-3.5'
-            }`}
-            style={{
-              left: `${progressPct}%`,
-              backgroundColor: 'var(--accent-pink)',
-            }}
-          />
-        </div>
+        <PlayerScrubberBar
+          duration={duration}
+          scrubTime={scrubTime}
+          isScrubbing={isScrubbing}
+          onBeginScrub={beginScrub}
+          onMoveScrub={moveScrub}
+          onEndScrub={endScrub}
+        />
 
         {/* Bottom controls bar matching desktop order: Left = Play, Previous, Next, Time | Right = CC, Settings, PiP, Fullscreen */}
         <div className="flex items-center justify-between gap-2">
@@ -708,9 +786,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               </>
             )}
 
-            <span className="font-mono text-[11px] text-white/90 ml-1 truncate">
-              {formatDuration(displayTime)} / {formatDuration(duration)}
-            </span>
+            <PlayerTimeLabel duration={duration} scrubTime={scrubTime} />
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -1115,9 +1191,8 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
           >
             {!isAudio && activeSubLang && activeCues.length > 0 && (
               <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                <SubtitleOverlay
+                <SubtitleOverlayWrapper
                   cues={activeCues}
-                  currentTime={currentTime}
                   subtitleStyle={subtitleStyle}
                   isFullscreen={false}
                   controlsVisible={controlsVisible}
@@ -1208,13 +1283,14 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden">
                 {task.thumbnail ? (
                   <>
-                    <img
-                      src={task.thumbnail}
-                      alt=""
+                    <div
                       aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover scale-125 blur-3xl opacity-35"
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          'radial-gradient(85% 65% at 50% 35%, color-mix(in srgb, var(--accent-pink) 24%, transparent) 0%, rgba(11, 13, 20, 0.88) 65%, #07090f 100%)',
+                      }}
                     />
-                    <div className="absolute inset-0 bg-black/45" />
                     <img
                       src={task.thumbnail}
                       alt={task.title}
@@ -1231,9 +1307,8 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
             {!isAudio && activeSubLang && activeCues.length > 0 && (
               <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                <SubtitleOverlay
+                <SubtitleOverlayWrapper
                   cues={activeCues}
-                  currentTime={currentTime}
                   subtitleStyle={subtitleStyle}
                   isFullscreen={true}
                   controlsVisible={controlsVisible}

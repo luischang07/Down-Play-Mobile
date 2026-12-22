@@ -4,20 +4,7 @@ const MAX_STRETCH_PX = 52;
 const RESISTANCE = 135;
 
 function findScrollable(start: HTMLElement | null): HTMLElement | null {
-  let el: HTMLElement | null = start;
-  while (el && el !== document.body && el !== document.documentElement) {
-    if (
-      el.classList.contains('mobile-scroll') ||
-      el.dataset.rubberBand === 'true' ||
-      ((getComputedStyle(el).overflowY === 'auto' ||
-        getComputedStyle(el).overflowY === 'scroll') &&
-        el.scrollHeight > el.clientHeight + 2)
-    ) {
-      return el;
-    }
-    el = el.parentElement;
-  }
-  return null;
+  return start?.closest<HTMLElement>('.mobile-scroll, [data-rubber-band="true"]') ?? null;
 }
 
 /**

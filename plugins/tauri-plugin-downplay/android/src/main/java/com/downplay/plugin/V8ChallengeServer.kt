@@ -5,11 +5,13 @@ import android.util.Log
 import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptIsolate
 import androidx.javascriptengine.JavaScriptSandbox
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -34,6 +36,8 @@ import java.util.concurrent.atomic.AtomicLong
 object V8ChallengeServer {
     private const val TAG = "DownPlayV8"
     private const val MAX_CACHED_PLAYERS = 4
+    private const val MAX_ISOLATE_HEAP_BYTES = 160L * 1024L * 1024L
+    private const val IDLE_ISOLATE_TIMEOUT_MS = 5L * 60L * 1000L
     private const val DISK_SLICE_CHARS = 256 * 1024
     private const val MAX_CONCURRENT_CLIENTS = 4
     private const val HEADER_READ_TIMEOUT_MS = 5_000
@@ -69,7 +73,13 @@ object V8ChallengeServer {
     @Volatile
     private var isolateHasLibCore: Boolean = false
 
-    private val isolatePlayers = HashSet<String>()
+    @Volatile
+    private var idleCloseJob: Job? = null
+
+    @Volatile
+    private var lastActivityNs: Long = 0L
+
+    private val isolatePlayers = LinkedHashSet<String>()
 
     /**
      * Starts the V8 sandbox + localhost bridge and writes the yt-dlp Python plugin into cacheDir.
@@ -101,6 +111,7 @@ object V8ChallengeServer {
                 }
                 sandbox = sb
                 ensureIsolateLocked(sb)
+                scheduleIdleIsolateClose()
 
                 val secret = generateToken()
                 val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
@@ -113,6 +124,8 @@ object V8ChallengeServer {
                 startAcceptLoop(ss)
                 Log.i(TAG, "V8 challenge server ready on 127.0.0.1:$port")
                 dir.absolutePath
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "Failed to start V8 challenge server; using QuickJS fallback", e)
                 null
@@ -130,7 +143,7 @@ object V8ChallengeServer {
         isolate?.let { return it }
         val params = IsolateStartupParameters()
         if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
-            params.maxHeapSizeBytes = 512L * 1024L * 1024L
+            params.maxHeapSizeBytes = MAX_ISOLATE_HEAP_BYTES
         }
         val iso = sb.createIsolate(params)
         val bootstrap = """
@@ -151,7 +164,36 @@ object V8ChallengeServer {
         isolate = iso
         isolateHasLibCore = false
         isolatePlayers.clear()
+        lastActivityNs = System.nanoTime()
         return iso
+    }
+
+    private fun scheduleIdleIsolateClose() {
+        idleCloseJob?.cancel()
+        idleCloseJob = scope.launch {
+            delay(IDLE_ISOLATE_TIMEOUT_MS)
+            evalMutex.withLock {
+                val idleNs = System.nanoTime() - lastActivityNs
+                if (isolate != null && idleNs >= TimeUnit.MILLISECONDS.toNanos(IDLE_ISOLATE_TIMEOUT_MS)) {
+                    Log.i(TAG, "Closing idle V8 isolate to reclaim memory")
+                    resetIsolateLocked(resetSandbox = false)
+                }
+            }
+        }
+    }
+
+    private fun touchPlayerLocked(iso: JavaScriptIsolate, playerUrl: String) {
+        isolatePlayers.remove(playerUrl)
+        isolatePlayers.add(playerUrl)
+        while (isolatePlayers.size > MAX_CACHED_PLAYERS) {
+            val oldest = isolatePlayers.iterator().next()
+            isolatePlayers.remove(oldest)
+            val oldestLit = JSONObject.quote(oldest)
+            runCatching {
+                iso.evaluateJavaScriptAsync("delete globalThis.__dpPlayers[$oldestLit]; 'ok';")
+                    .get(5, TimeUnit.SECONDS)
+            }
+        }
     }
 
     private fun resetIsolateLocked(resetSandbox: Boolean) {
@@ -167,6 +209,8 @@ object V8ChallengeServer {
 
     /** Resets the V8 isolate and cached preprocessed players (e.g. after updating yt-dlp). */
     suspend fun invalidate(context: Context) {
+        idleCloseJob?.cancel()
+        idleCloseJob = null
         evalMutex.withLock {
             resetIsolateLocked(resetSandbox = false)
             runCatching {
@@ -210,7 +254,7 @@ object V8ChallengeServer {
         return key
     }
 
-    private fun handleSolve(bodyBytes: ByteArray): Pair<Int, String> = runBlocking {
+    private suspend fun handleSolve(bodyBytes: ByteArray): Pair<Int, String> {
         val reqJson = JSONObject(String(bodyBytes, Charsets.UTF_8))
         val playerUrl = reqJson.optString("playerUrl", "")
         val requests = reqJson.optJSONArray("requests") ?: JSONArray()
@@ -219,11 +263,12 @@ object V8ChallengeServer {
         val playerCode = reqJson.optString("playerCode", "")
 
         if (playerUrl.isEmpty() || requests.length() == 0) {
-            return@runBlocking 400 to """{"status":"error","error":"missing playerUrl or requests"}"""
+            return 400 to """{"status":"error","error":"missing playerUrl or requests"}"""
         }
 
-        evalMutex.withLock {
+        return evalMutex.withLock {
             val startedNs = System.nanoTime()
+            lastActivityNs = startedNs
             try {
                 val iso = getOrReconnectIsolateLocked()
 
@@ -274,7 +319,9 @@ object V8ChallengeServer {
 
                 // 2. Check if preprocessed player is already in V8 RAM or on disk
                 var isPreprocessed = isolatePlayers.contains(playerUrl)
-                if (!isPreprocessed) {
+                if (isPreprocessed) {
+                    touchPlayerLocked(iso, playerUrl)
+                } else {
                     val diskFile = playerCacheFile(playerUrl)
                     if (diskFile != null && diskFile.isFile && diskFile.length() > 128) {
                         val cachedPreprocessed = diskFile.readText(Charsets.UTF_8)
@@ -289,7 +336,7 @@ object V8ChallengeServer {
                             })()
                         """.trimIndent()
                         iso.evaluateJavaScriptAsync(loadScript).get(10, TimeUnit.SECONDS)
-                        isolatePlayers.add(playerUrl)
+                        touchPlayerLocked(iso, playerUrl)
                         isPreprocessed = true
                     }
                 }
@@ -334,7 +381,7 @@ object V8ChallengeServer {
                         })()
                     """.trimIndent()
                     val resStr = iso.evaluateJavaScriptAsync(solveScript).get(30, TimeUnit.SECONDS)
-                    isolatePlayers.add(playerUrl)
+                    touchPlayerLocked(iso, playerUrl)
                     schedulePersistPreprocessedPlayer(playerUrl)
                     resStr
                 }
@@ -347,6 +394,10 @@ object V8ChallengeServer {
                     // Evict potentially corrupt/stale cached preprocessed player and ask yt-dlp for raw player
                     if (isPreprocessed) {
                         isolatePlayers.remove(playerUrl)
+                        runCatching {
+                            iso.evaluateJavaScriptAsync("delete globalThis.__dpPlayers[$urlLit]; 'ok';")
+                                .get(5, TimeUnit.SECONDS)
+                        }
                         playerCacheFile(playerUrl)?.delete()
                         if (playerCode.isEmpty()) {
                             return@withLock 200 to JSONObject()
@@ -365,6 +416,8 @@ object V8ChallengeServer {
                     .put("status", "ok")
                     .put("result", parsed)
                     .toString()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "V8 solve failed, resetting isolate", e)
                 resetIsolateLocked(resetSandbox = e.javaClass.simpleName.contains("SandboxDead"))
@@ -372,13 +425,18 @@ object V8ChallengeServer {
                     .put("status", "error")
                     .put("error", e.message ?: e.javaClass.simpleName)
                     .toString()
+            } finally {
+                lastActivityNs = System.nanoTime()
+                if (isolate != null) {
+                    scheduleIdleIsolateClose()
+                }
             }
         }
     }
 
     /**
      * Reads `globalThis.__dpPlayers[url]` out of the V8 isolate in 256 KB slices (staying well
-     * below Android's 1 MB Binder limit) and saves it to cacheDir after returning to yt-dlp.
+     * below Android's 1 MB Binder limit) and streams it directly to cacheDir after returning to yt-dlp.
      */
     private fun schedulePersistPreprocessedPlayer(playerUrl: String) {
         scope.launch {
@@ -386,6 +444,7 @@ object V8ChallengeServer {
                 val iso = isolate ?: return@withLock
                 val cacheFile = playerCacheFile(playerUrl) ?: return@withLock
                 if (cacheFile.isFile && cacheFile.length() > 128) return@withLock
+                val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
                 try {
                     val urlLit = JSONObject.quote(playerUrl)
                     val lenStr = iso.evaluateJavaScriptAsync(
@@ -394,22 +453,32 @@ object V8ChallengeServer {
                     val totalLen = lenStr.toIntOrNull() ?: 0
                     if (totalLen <= 0 || totalLen > 12 * 1024 * 1024) return@withLock
 
-                    val sb = StringBuilder(totalLen)
-                    var offset = 0
-                    while (offset < totalLen) {
-                        val end = (offset + DISK_SLICE_CHARS).coerceAtMost(totalLen)
-                        val chunk = iso.evaluateJavaScriptAsync(
-                            "globalThis.__dpPlayers[$urlLit].slice($offset, $end)"
-                        ).get(5, TimeUnit.SECONDS)
-                        sb.append(chunk)
-                        offset = end
+                    tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        var offset = 0
+                        while (offset < totalLen) {
+                            val end = (offset + DISK_SLICE_CHARS).coerceAtMost(totalLen)
+                            val chunk = iso.evaluateJavaScriptAsync(
+                                "globalThis.__dpPlayers[$urlLit].slice($offset, $end)"
+                            ).get(5, TimeUnit.SECONDS)
+                            writer.write(chunk)
+                            offset = end
+                        }
                     }
-                    val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
-                    tmp.writeText(sb.toString(), Charsets.UTF_8)
-                    tmp.renameTo(cacheFile)
+                    if (!tmp.renameTo(cacheFile)) {
+                        runCatching { tmp.delete() }
+                    }
                     prunePlayerCache()
+                } catch (e: CancellationException) {
+                    runCatching { tmp.delete() }
+                    throw e
                 } catch (e: Throwable) {
+                    runCatching { tmp.delete() }
                     Log.w(TAG, "Failed to persist preprocessed player to disk", e)
+                } finally {
+                    lastActivityNs = System.nanoTime()
+                    if (isolate != null) {
+                        scheduleIdleIsolateClose()
+                    }
                 }
             }
         }
@@ -438,12 +507,16 @@ object V8ChallengeServer {
                     scope.launch {
                         try {
                             handleClient(client)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Throwable) {
                             // connection closed / timed out
                         } finally {
                             clientSemaphore.release()
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Throwable) {
                     if (ss.isClosed) break
                 }
@@ -451,7 +524,7 @@ object V8ChallengeServer {
         }
     }
 
-    private fun handleClient(socket: Socket) {
+    private suspend fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = HEADER_READ_TIMEOUT_MS
             val headerDeadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEADER_READ_TIMEOUT_MS.toLong())

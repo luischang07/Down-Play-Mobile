@@ -116,6 +116,18 @@ function getValidPersistedDraft(): PersistedImportDraft | null {
   return persistedImportDraft;
 }
 
+function isMatchDuplicate(
+  item: MatchedTrack | undefined,
+  mode: 'audio' | 'video',
+  audioKeys: Set<string>,
+  videoKeys: Set<string>
+): boolean {
+  if (!item?.matched) return false;
+  const effectiveFormat = mode === 'video' && item.matchMode !== 'audio-fallback' ? 'video' : 'audio';
+  const keySet = effectiveFormat === 'video' ? videoKeys : audioKeys;
+  return isTrackInDuplicateKeySet(item, keySet);
+}
+
 function formatSec(seconds?: number): string {
   if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '';
   return formatDuration(seconds);
@@ -180,19 +192,32 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     };
   }, [subLibraryEntries, rootLibraryEntries]);
 
-  const duplicateIndices = useMemo(() => {
-    const indices = new Set<number>();
-    for (const item of matches) {
-      if (!item?.matched) continue;
-      const effectiveFormat =
-        matchMode === 'video' && item.matchMode !== 'audio-fallback' ? 'video' : 'audio';
-      const keySet = effectiveFormat === 'video' ? existingVideoKeySet : existingAudioKeySet;
-      if (isTrackInDuplicateKeySet(item, keySet)) {
-        indices.add(item.index);
+  const [duplicateIndices, setDuplicateIndices] = useState<Set<number>>(() => new Set());
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
+
+  // Only rescan all matches when library key sets or matchMode change (never on each incremental match tick)
+  useEffect(() => {
+    const next = new Set<number>();
+    for (const item of matchesRef.current) {
+      if (isMatchDuplicate(item, matchMode, existingAudioKeySet, existingVideoKeySet)) {
+        next.add(item.index);
       }
     }
-    return indices;
-  }, [matches, matchMode, existingAudioKeySet, existingVideoKeySet]);
+    setDuplicateIndices((prev) => {
+      if (prev.size === next.size) {
+        let same = true;
+        for (const idx of next) {
+          if (!prev.has(idx)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return next;
+    });
+  }, [matchMode, existingAudioKeySet, existingVideoKeySet]);
 
   const skipExistingRef = useRef(skipExisting);
   skipExistingRef.current = skipExisting;
@@ -245,6 +270,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         matchMode: mode
       }));
       setMatches(seedMatches);
+      setDuplicateIndices(new Set());
       setSelectedIndices(new Set());
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -276,21 +302,29 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               }
               return next;
             });
-            if (
-              ev.item?.matched &&
-              (!skipExistingRef.current ||
-                !isTrackInDuplicateKeySet(
-                  ev.item,
-                  matchModeRef.current === 'video' && ev.item.matchMode !== 'audio-fallback'
-                    ? existingVideoKeySetRef.current
-                    : existingAudioKeySetRef.current
-                ))
-            ) {
-              setSelectedIndices((prev) => {
+            if (ev.item) {
+              const isDup = isMatchDuplicate(
+                ev.item,
+                matchModeRef.current,
+                existingAudioKeySetRef.current,
+                existingVideoKeySetRef.current
+              );
+              setDuplicateIndices((prev) => {
+                const had = prev.has(ev.item.index);
+                if (had === isDup) return prev;
                 const next = new Set(prev);
-                next.add(ev.item.index);
+                if (isDup) next.add(ev.item.index);
+                else next.delete(ev.item.index);
                 return next;
               });
+              if (ev.item.matched && (!skipExistingRef.current || !isDup)) {
+                setSelectedIndices((prev) => {
+                  if (prev.has(ev.item.index)) return prev;
+                  const next = new Set(prev);
+                  next.add(ev.item.index);
+                  return next;
+                });
+              }
             }
           },
           { cookiesBrowser, cookiesFile, signal: controller.signal }
@@ -307,18 +341,39 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
               }
               return merged;
             });
+            const dupUpdates = new Map<number, boolean>();
+            for (const item of finalList) {
+              if (!item) continue;
+              dupUpdates.set(
+                item.index,
+                isMatchDuplicate(
+                  item,
+                  matchModeRef.current,
+                  existingAudioKeySetRef.current,
+                  existingVideoKeySetRef.current
+                )
+              );
+            }
+            setDuplicateIndices((prev) => {
+              let changed = false;
+              const next = new Set(prev);
+              for (const [idx, isDup] of dupUpdates.entries()) {
+                if (isDup && !next.has(idx)) {
+                  next.add(idx);
+                  changed = true;
+                } else if (!isDup && next.has(idx)) {
+                  next.delete(idx);
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
             setSelectedIndices((prev) => {
               const next = new Set(prev);
               for (const item of finalList) {
                 if (
                   item?.matched &&
-                  (!skipExistingRef.current ||
-                    !isTrackInDuplicateKeySet(
-                      item,
-                      matchModeRef.current === 'video' && item.matchMode !== 'audio-fallback'
-                        ? existingVideoKeySetRef.current
-                        : existingAudioKeySetRef.current
-                    ))
+                  (!skipExistingRef.current || !dupUpdates.get(item.index))
                 ) {
                   next.add(item.index);
                 }
@@ -415,6 +470,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     setMatchMode('audio');
     setMatchProgress({ completed: 0, total: 0 });
     setMatches([]);
+    setDuplicateIndices(new Set());
     setSelectedIndices(new Set());
     setOpenAltRowIndex(null);
     setSubMode('none');
@@ -607,6 +663,24 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose, openAltRowIndex]);
 
+  const { matchedCount, selectableIndices, allSelected } = useMemo(() => {
+    let matched = 0;
+    const selectable: number[] = [];
+    for (const m of matches) {
+      if (!m.matched) continue;
+      matched++;
+      if (!skipExisting || !duplicateIndices.has(m.index)) {
+        selectable.push(m.index);
+      }
+    }
+    return {
+      matchedCount: matched,
+      selectableIndices: selectable,
+      allSelected:
+        selectable.length > 0 && selectable.every((i) => selectedIndices.has(i)),
+    };
+  }, [matches, skipExisting, duplicateIndices, selectedIndices]);
+
   if (!isOpen) return null;
 
   const handleParseText = async (overrideContent?: string, overrideFilename?: string) => {
@@ -636,13 +710,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       runMatching(playlist, nextMode);
     }
   };
-
-  const matchedCount = matches.filter((m) => Boolean(m.matched)).length;
-  const selectableIndices = matches
-    .filter((m) => Boolean(m.matched) && (!skipExisting || !duplicateIndices.has(m.index)))
-    .map((m) => m.index);
-  const allSelected =
-    selectableIndices.length > 0 && selectableIndices.every((i) => selectedIndices.has(i));
 
   const handleDownloadSelected = () => {
     if (!playlist) return;
@@ -1295,14 +1362,32 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                                 type="button"
                                 onClick={() => {
                                   const nextAlts = altCandidates.filter((c) => (c.id || c.url) !== (cand.id || cand.url));
+                                  const updatedItem: MatchedTrack = {
+                                    ...item,
+                                    matched: cand,
+                                    alternatives: nextAlts,
+                                    confidence: 1,
+                                  };
+                                  const nextIsDup = isMatchDuplicate(
+                                    updatedItem,
+                                    matchMode,
+                                    existingAudioKeySet,
+                                    existingVideoKeySet
+                                  );
                                   setMatches((prev) =>
                                     prev.map((m) =>
-                                      m.index === item.index
-                                        ? { ...m, matched: cand, alternatives: nextAlts, confidence: 1 }
-                                        : m
+                                      m.index === item.index ? updatedItem : m
                                     )
                                   );
-                                  if (!skipExisting || !isDuplicate) {
+                                  setDuplicateIndices((prev) => {
+                                    const had = prev.has(item.index);
+                                    if (had === nextIsDup) return prev;
+                                    const next = new Set(prev);
+                                    if (nextIsDup) next.add(item.index);
+                                    else next.delete(item.index);
+                                    return next;
+                                  });
+                                  if (!skipExisting || !nextIsDup) {
                                     setSelectedIndices((prev) => new Set(prev).add(item.index));
                                   }
                                   setOpenAltRowIndex(null);

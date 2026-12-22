@@ -182,18 +182,6 @@ const MediaThumbnail: React.FC<{ item: DownloadTask; mode: 'grid' | 'list' }> = 
     );
   }
 
-  if (item.format === 'video' && item.filePath) {
-    return (
-      <video
-        src={`${PlatformService.getStreamUrl(item.filePath)}#t=0.5`}
-        preload="metadata"
-        muted
-        playsInline
-        className={`${mediaClass} pointer-events-none`}
-      />
-    );
-  }
-
   const iconClass = mode === 'grid' ? 'w-10 h-10 opacity-70' : 'w-4 h-4';
   return (
     <div className="w-full h-full flex items-center justify-center">
@@ -269,6 +257,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const selectedPlaylistFolder = controlledPlaylistFolder ?? null;
   const setSelectedPlaylistFolder = onSelectPlaylistFolder ?? (() => {});
   const [customPlaylists, setCustomPlaylists] = useState<CustomPlaylist[]>(() => loadCustomPlaylists());
+  const customPlaylistsRef = useRef(customPlaylists);
+  customPlaylistsRef.current = customPlaylists;
   const selectedCustomId = controlledCustomId ?? null;
   const setSelectedCustomId = onSelectCustomId ?? (() => {});
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -313,7 +303,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [topBarHidden, setTopBarHidden] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [pullDistance, setPullDistance] = useState(0);
+  const pullContainerRef = useRef<HTMLDivElement | null>(null);
+  const pullCircleRef = useRef<HTMLDivElement | null>(null);
+  const pullIconRef = useRef<HTMLSpanElement | null>(null);
+  const isScanningRef = useRef(isScanning);
+  isScanningRef.current = isScanning;
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -446,8 +440,46 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         PlatformService.getPlatform() === 'tauri'
           ? await PlatformService.scanAndroidLibrary(publicStorage, downloadPath)
           : await PlatformService.getLocalLibrary(downloadPath);
+      const scanned = files || [];
       hasScannedRef.current = true;
-      setLocalFiles(files || []);
+      setLocalFiles(scanned);
+
+      // Prune stale scopes and removed file keys from lyricsBatchCache
+      const validFolderKeys = new Set<string>();
+      const validFileKeys = new Set<string>();
+      for (const f of scanned) {
+        validFolderKeys.add(f.folderName || SINGLE_GROUP_KEY);
+        if (f.filePath) {
+          validFileKeys.add(normalizeMediaPathKey(f.filePath));
+        }
+      }
+      const validCustomIds = new Set(customPlaylistsRef.current.map((pl) => pl.id));
+      setLyricsBatchCache((prev) => {
+        let changed = false;
+        const next: Record<string, PersistedLyricsBatchEntry> = Object.create(null);
+        for (const [scopeKey, entry] of Object.entries(prev)) {
+          if (scopeKey.startsWith('folder:')) {
+            if (!validFolderKeys.has(scopeKey.slice('folder:'.length))) {
+              changed = true;
+              continue;
+            }
+          } else if (scopeKey.startsWith('custom:')) {
+            if (!validCustomIds.has(scopeKey.slice('custom:'.length))) {
+              changed = true;
+              continue;
+            }
+          }
+          const filteredNotFound = entry.notFoundKeys.filter((k) => validFileKeys.has(k));
+          if (filteredNotFound.length !== entry.notFoundKeys.length) {
+            changed = true;
+            next[scopeKey] = { ...entry, notFoundKeys: filteredNotFound };
+          } else {
+            next[scopeKey] = entry;
+          }
+        }
+        if (changed) saveLyricsBatchCache(next);
+        return changed ? next : prev;
+      });
     } finally {
       scanInFlightRef.current = false;
       setIsScanning(false);
@@ -554,6 +586,32 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     };
   }, [scanFolder]);
 
+  const updatePullIndicatorDom = React.useCallback((distance: number, scanning: boolean) => {
+    const container = pullContainerRef.current;
+    const circle = pullCircleRef.current;
+    const icon = pullIconRef.current;
+    if (!container || !circle || !icon) return;
+    const height = scanning ? 34 : distance > 6 ? Math.min(42, distance * 0.65) : 0;
+    const opacity = scanning ? 1 : Math.min(1, distance / 46);
+    container.style.height = `${height}px`;
+    container.style.opacity = `${opacity}`;
+    container.setAttribute('aria-hidden', String(!scanning && distance <= 6));
+    const active = scanning || distance >= 50;
+    circle.classList.toggle('bg-rose-500/20', active);
+    circle.classList.toggle('border-rose-500/50', active);
+    circle.classList.toggle('text-rose-400', active);
+    circle.classList.toggle('bg-white/[0.06]', !active);
+    circle.classList.toggle('border-white/[0.1]', !active);
+    circle.classList.toggle('text-slate-400', !active);
+    icon.style.transform = scanning
+      ? 'translate3d(0, 0, 0)'
+      : `translate3d(0, 0, 0) rotate(${Math.round(distance * 4.2)}deg)`;
+  }, []);
+
+  useEffect(() => {
+    updatePullIndicatorDom(0, isScanning);
+  }, [isScanning, updatePullIndicatorDom]);
+
   useEffect(() => {
     const scrollEl = rootRef.current?.closest('main') as HTMLElement | null;
     if (!scrollEl) return;
@@ -582,13 +640,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         pullActive = false;
         if (currentPull !== 0) {
           currentPull = 0;
-          setPullDistance(0);
+          updatePullIndicatorDom(0, isScanningRef.current);
         }
         return;
       }
       if (dy > 8) {
         currentPull = Math.min(84, (dy - 8) * 0.55);
-        setPullDistance(currentPull);
+        updatePullIndicatorDom(currentPull, false);
       }
     };
 
@@ -597,7 +655,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       pullActive = false;
       const shouldRefresh = currentPull >= 50;
       currentPull = 0;
-      setPullDistance(0);
+      updatePullIndicatorDom(0, shouldRefresh || isScanningRef.current);
       if (shouldRefresh) {
         void scanFolder(true);
       }
@@ -613,7 +671,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       scrollEl.removeEventListener('touchend', onTouchEnd);
       scrollEl.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [scanFolder]);
+  }, [scanFolder, updatePullIndicatorDom]);
 
   const handlePickFolder = async () => {
     const picked = await PlatformService.pickDownloadFolder(t.common.pickFolderTitle);
@@ -638,7 +696,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   useLayoutEffect(() => {
-    if (!shouldFlipGridRef.current) return;
+    if (!shouldFlipGridRef.current || prevGridRectsRef.current.size === 0) return;
     shouldFlipGridRef.current = false;
     if (
       viewMode !== 'grid' ||
@@ -650,16 +708,31 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
 
     const prevRects = prevGridRectsRef.current;
+    // Batch all DOM reads before any style writes to avoid layout thrashing
+    const moved: Array<{ node: HTMLDivElement; dx: number; dy: number }> = [];
     gridNodeRefs.current.forEach((node, key) => {
       const prev = prevRects.get(key);
       if (!prev || !node.isConnected) return;
       const curr = node.getBoundingClientRect();
       const dx = prev.left - curr.left;
       const dy = prev.top - curr.top;
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+      if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+        moved.push({ node, dx, dy });
+      }
+    });
+    prevGridRectsRef.current.clear();
+
+    if (moved.length === 0) return;
+
+    for (const { node, dx, dy } of moved) {
       node.style.transition = 'none';
       node.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-      node.getBoundingClientRect();
+    }
+
+    // Single reflow to commit inverted positions
+    void moved[0].node.offsetHeight;
+
+    for (const { node } of moved) {
       node.style.transition = 'transform 260ms var(--ease-out)';
       node.style.transform = 'translate3d(0, 0, 0)';
       const clearAfter = () => {
@@ -667,9 +740,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         node.style.transform = '';
       };
       node.addEventListener('transitionend', clearAfter, { once: true });
-    });
-    prevGridRectsRef.current.clear();
-  });
+    }
+  }, [localFiles, customPlaylists, viewMode]);
 
   const clearAllSelections = () => {
     setSelectedFileKeys(new Set());
@@ -1425,7 +1497,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setVisibleCount(60);
   }, [groupMode, selectedPlaylistFolder, selectedCustomId, viewMode, search, typeFilter, sortMode]);
 
+  const activeMediaCount =
+    groupMode === 'custom'
+      ? activeCustomPlaylist?.tracks.length ?? 0
+      : groupMode === 'playlist' && activeGroup
+        ? activeGroup.items.length
+        : filtered.length;
+  const hasMoreMedia = activeMediaCount > visibleCount;
+
   useEffect(() => {
+    if (!hasMoreMedia) return;
     const el = loadMoreRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -1438,7 +1519,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  });
+  }, [hasMoreMedia, visibleCount, viewMode, groupMode, selectedPlaylistFolder, selectedCustomId]);
 
   const renderBulkActionBar = (
     selectableKeys: string[],
@@ -1958,34 +2039,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const hideTopBar = topBarHidden && !sortMenuOpen;
 
-  const pullIndicatorHeight = isScanning ? 34 : pullDistance > 6 ? Math.min(42, pullDistance * 0.65) : 0;
-
   return (
     <div ref={rootRef} className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
-      {/* Pull-to-refresh indicator */}
+      {/* Pull-to-refresh indicator (driven directly via refs on touchmove to avoid 60fps React re-renders) */}
       <div
-        aria-hidden={!isScanning && pullDistance <= 6}
+        ref={pullContainerRef}
+        aria-hidden={!isScanning}
         className="flex items-center justify-center overflow-hidden transition-[height,opacity] duration-200 ease-out -mt-2 -mb-2"
         style={{
-          height: `${pullIndicatorHeight}px`,
-          opacity: isScanning ? 1 : Math.min(1, pullDistance / 46),
+          height: isScanning ? '34px' : '0px',
+          opacity: isScanning ? 1 : 0,
         }}
       >
         <div
+          ref={pullCircleRef}
           className={`w-7 h-7 rounded-full flex items-center justify-center border transition-colors ${
-            pullDistance >= 50 || isScanning
+            isScanning
               ? 'bg-rose-500/20 border-rose-500/50 text-rose-400'
               : 'bg-white/[0.06] border-white/[0.1] text-slate-400'
           }`}
         >
-          <RotateCw
-            className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`}
-            style={
-              isScanning
-                ? undefined
-                : { transform: `rotate(${Math.round(pullDistance * 4.2)}deg)` }
-            }
-          />
+          <span ref={pullIconRef} className="inline-flex items-center justify-center">
+            <RotateCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
+          </span>
         </div>
       </div>
 

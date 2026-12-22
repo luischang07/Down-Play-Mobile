@@ -21,27 +21,36 @@ pub struct LibraryThumbUpdate {
 
 static THUMB_JOB_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-fn artist_cache() -> &'static Mutex<HashMap<(String, u64, u64), Option<String>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), Option<String>>>> = OnceLock::new();
+fn audio_id3_cache() -> &'static Mutex<HashMap<(String, u64, u64), (Option<String>, bool)>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), (Option<String>, bool)>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn get_cached_audio_artist(path: &Path, clean_title: &str, size_bytes: u64, created_at: u64) -> Option<String> {
+fn get_cached_audio_id3_info(
+    path: &Path,
+    clean_title: &str,
+    size_bytes: u64,
+    created_at: u64,
+) -> (Option<String>, bool) {
     let key = (path.to_string_lossy().to_string(), size_bytes, created_at);
-    if let Ok(guard) = artist_cache().lock() {
+    if let Ok(guard) = audio_id3_cache().lock() {
         if let Some(cached) = guard.get(&key) {
             return cached.clone();
         }
     }
-    let resolved = lyrics::read_mp3_id3_artist(path)
+    let scan = lyrics::scan_mp3_id3_metadata(path, false);
+    let resolved_artist = scan
+        .artist
         .or_else(|| lyrics::infer_artist_from_stem(clean_title));
-    if let Ok(mut guard) = artist_cache().lock() {
+    let result = (resolved_artist, scan.has_embedded_lyrics);
+    if let Ok(mut guard) = audio_id3_cache().lock() {
         if guard.len() > 8192 {
             guard.clear();
         }
-        guard.insert(key, resolved.clone());
+        guard.insert(key, result.clone());
     }
-    resolved
+    result
 }
 
 #[derive(Debug, Serialize)]
@@ -93,7 +102,11 @@ async fn start_download(
 
 #[tauri::command]
 async fn cancel_download(app: AppHandle, task_id: String) -> Result<serde_json::Value, String> {
-    let killed = downloader::cancel_download_task(&app, &task_id);
+    let killed = tauri::async_runtime::spawn_blocking(move || {
+        downloader::cancel_download_task(&app, &task_id)
+    })
+    .await
+    .unwrap_or(false);
     Ok(serde_json::json!({ "cancelled": true, "killedProcess": killed }))
 }
 
@@ -278,26 +291,26 @@ fn collect_media_from_dir(
 
         let ext_upper = ext_lower.to_uppercase();
         let size_bytes = meta.len();
-        let artist = if !is_video {
-            get_cached_audio_artist(&path, &clean_title, size_bytes, created_at)
+        let (artist, embedded_lyrics) = if !is_video {
+            get_cached_audio_id3_info(&path, &clean_title, size_bytes, created_at)
         } else {
-            None
+            (None, false)
         };
         let playlist_index = order_map.get(&file_name.to_lowercase()).copied();
         let has_lyrics = if is_video {
             None
         } else {
-            let canonical_opt = std::fs::canonicalize(&path).ok();
             let found = lrc_stems.contains(&clean_title)
+                || embedded_lyrics
                 || lyrics_cache_dir
                     .and_then(|d| {
-                        canonical_opt
-                            .as_deref()
-                            .and_then(|c| lyrics::read_cached_lrc_path(d, c))
-                            .or_else(|| lyrics::read_cached_lrc_path(d, &path))
+                        lyrics::read_cached_lrc_path(d, &path).or_else(|| {
+                            std::fs::canonicalize(&path)
+                                .ok()
+                                .and_then(|c| lyrics::read_cached_lrc_path(d, &c))
+                        })
                     })
-                    .is_some()
-                || lyrics::has_embedded_mp3_lyrics(&path);
+                    .is_some();
             Some(found)
         };
         items.push(LibraryScanItem {
@@ -556,43 +569,46 @@ const MAX_PLAYLIST_ORDER_JSON_BYTES: usize = 512 * 1024;
 
 #[tauri::command]
 async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
-    let trimmed = dir_path.trim();
+    let trimmed = dir_path.trim().to_string();
     if trimmed.is_empty() {
         return Err("Missing directory path".to_string());
     }
-    let dir = Path::new(trimmed);
-    if tokio::fs::symlink_metadata(dir)
-        .await
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("Symlink directory not allowed".to_string());
-    }
-    let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
-        .ok_or_else(|| "Directory outside allowed roots".to_string())?;
-    let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
-    match tokio::fs::symlink_metadata(&order_path).await {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err("Symlink playlist order file not allowed".to_string());
-            }
-            if meta.len() > MAX_PLAYLIST_ORDER_JSON_BYTES as u64 {
-                return Err("Playlist order file exceeds size limit".to_string());
-            }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = Path::new(&trimmed);
+        if std::fs::symlink_metadata(dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err("Symlink directory not allowed".to_string());
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("{}".to_string()),
-        Err(e) => return Err(format!("Failed to inspect playlist order: {e}")),
-    }
-    match tokio::fs::read_to_string(&order_path).await {
-        Ok(content) => Ok(content),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
-        Err(e) => Err(format!("Failed to read playlist order: {e}")),
-    }
+        let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
+            .ok_or_else(|| "Directory outside allowed roots".to_string())?;
+        let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
+        match std::fs::symlink_metadata(&order_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err("Symlink playlist order file not allowed".to_string());
+                }
+                if meta.len() > MAX_PLAYLIST_ORDER_JSON_BYTES as u64 {
+                    return Err("Playlist order file exceeds size limit".to_string());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("{}".to_string()),
+            Err(e) => return Err(format!("Failed to inspect playlist order: {e}")),
+        }
+        match std::fs::read_to_string(&order_path) {
+            Ok(content) => Ok(content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
+            Err(e) => Err(format!("Failed to read playlist order: {e}")),
+        }
+    })
+    .await
+    .map_err(|e| format!("Failed to read playlist order: {e}"))?
 }
 
 #[tauri::command]
 async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), String> {
-    let trimmed = dir_path.trim();
+    let trimmed = dir_path.trim().to_string();
     if trimmed.is_empty() {
         return Err("Missing directory path".to_string());
     }
@@ -604,25 +620,27 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
     let sanitized_json = serde_json::to_string_pretty(&parsed)
         .map_err(|e| format!("Failed to serialize playlist order: {e}"))?;
 
-    let dir = Path::new(trimmed);
-    if tokio::fs::symlink_metadata(dir)
-        .await
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("Symlink directory not allowed".to_string());
-    }
-    let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
-        .ok_or_else(|| "Directory outside allowed roots".to_string())?;
-    let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
-    if let Ok(meta) = tokio::fs::symlink_metadata(&order_path).await {
-        if meta.file_type().is_symlink() {
-            return Err("Symlink playlist order file not allowed".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = Path::new(&trimmed);
+        if std::fs::symlink_metadata(dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err("Symlink directory not allowed".to_string());
         }
-    }
-    tokio::fs::write(&order_path, sanitized_json.as_bytes())
-        .await
-        .map_err(|e| format!("Failed to save playlist order: {e}"))
+        let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
+            .ok_or_else(|| "Directory outside allowed roots".to_string())?;
+        let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
+        if let Ok(meta) = std::fs::symlink_metadata(&order_path) {
+            if meta.file_type().is_symlink() {
+                return Err("Symlink playlist order file not allowed".to_string());
+            }
+        }
+        std::fs::write(&order_path, sanitized_json.as_bytes())
+            .map_err(|e| format!("Failed to save playlist order: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Failed to save playlist order: {e}"))?
 }
 
 #[tauri::command]
@@ -650,87 +668,81 @@ pub struct SidecarMediaInfo {
 
 #[tauri::command]
 async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<SidecarMediaInfo, String> {
-    let raw = PathBuf::from(&file_path);
-    let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
-        .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
-    let mut sidecars = lyrics::discover_sidecars(&canonical);
+    let lyrics_data_dir = persistent_lyrics_dir(&app);
+    let legacy_lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
+    let subs_cache_opt = app.path().app_cache_dir().ok().map(|d| d.join("subtitles"));
+    let eng = engine::for_app(&app);
 
-    if sidecars.subtitles.is_empty() && media_protocol::is_video_ext(
-        canonical.extension().and_then(|e| e.to_str()).unwrap_or_default()
-    ) {
-        if let Ok(cache_dir) = app.path().app_cache_dir() {
-            let subs_cache = cache_dir.join("subtitles");
-            if media_protocol::register_trusted_internal_root(&subs_cache).is_ok() {
-                let canonical_clone = canonical.clone();
-                let eng = engine::for_app(&app);
-                let extracted = tokio::task::spawn_blocking(move || {
-                    lyrics::extract_embedded_subtitles_to_cache(eng.as_ref(), &canonical_clone, &subs_cache)
-                })
-                .await
-                .unwrap_or_default();
-                if !extracted.is_empty() {
-                    sidecars.subtitles = extracted;
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = PathBuf::from(&file_path);
+        let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
+            .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
+        let mut sidecars = lyrics::discover_sidecars(&canonical);
+
+        let ext = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+
+        if sidecars.subtitles.is_empty() && media_protocol::is_video_ext(ext) {
+            if let Some(ref subs_cache) = subs_cache_opt {
+                if media_protocol::register_trusted_internal_root(subs_cache).is_ok() {
+                    let extracted =
+                        lyrics::extract_embedded_subtitles_to_cache(eng.as_ref(), &canonical, subs_cache);
+                    if !extracted.is_empty() {
+                        sidecars.subtitles = extracted;
+                    }
                 }
             }
         }
-    }
 
-    let subtitles = sidecars
-        .subtitles
-        .into_iter()
-        .map(|(lang, path)| SidecarSubtitleTrack {
-            lang,
-            url: media_protocol::to_local_media_url(&path),
-        })
-        .collect();
+        let subtitles = sidecars
+            .subtitles
+            .into_iter()
+            .map(|(lang, path)| SidecarSubtitleTrack {
+                lang,
+                url: media_protocol::to_local_media_url(&path),
+            })
+            .collect();
 
-    let lyrics_data_dir = persistent_lyrics_dir(&app);
-    let legacy_lyrics_cache_dir = app.path().app_cache_dir().ok().map(|d| d.join("lyrics"));
-
-    let lrc_text = if let Some(manual_text) = lyrics_data_dir
-        .as_deref()
-        .and_then(|d| {
-            lyrics::read_manual_lrc_path(d, &canonical)
-                .or_else(|| lyrics::read_manual_lrc_path(d, &raw))
-        })
-        .and_then(|p| std::fs::read_to_string(p).ok())
-    {
-        Some(manual_text)
-    } else if let Some(lrc_path) = sidecars.lrc {
-        std::fs::read_to_string(lrc_path).ok()
-    } else if media_protocol::is_audio_ext(
-        canonical.extension().and_then(|e| e.to_str()).unwrap_or_default()
-    ) {
-        let canonical_clone = canonical.clone();
-        let eng = engine::for_app(&app);
-        tokio::task::spawn_blocking(move || {
-            lyrics::read_embedded_audio_lyrics(Some(eng.as_ref()), &canonical_clone)
+        let lrc_text = if let Some(manual_text) = lyrics_data_dir
+            .as_deref()
+            .and_then(|d| {
+                lyrics::read_manual_lrc_path(d, &canonical)
+                    .or_else(|| lyrics::read_manual_lrc_path(d, &raw))
+            })
+            .and_then(|p| std::fs::read_to_string(p).ok())
+        {
+            Some(manual_text)
+        } else if let Some(lrc_path) = sidecars.lrc {
+            std::fs::read_to_string(lrc_path).ok()
+        } else if media_protocol::is_audio_ext(ext) {
+            lyrics::read_embedded_audio_lyrics(Some(eng.as_ref()), &canonical)
                 .or_else(|| {
                     lyrics_data_dir
                         .as_deref()
-                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical_clone))
+                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
                         .and_then(|p| std::fs::read_to_string(p).ok())
                 })
                 .or_else(|| {
                     legacy_lyrics_cache_dir
                         .as_deref()
-                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical_clone))
+                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
                         .and_then(|p| std::fs::read_to_string(p).ok())
                 })
-        })
-        .await
-        .ok()
-        .flatten()
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
-    Ok(SidecarMediaInfo { subtitles, lrc_text })
+        Ok(SidecarMediaInfo { subtitles, lrc_text })
+    })
+    .await
+    .map_err(|e| format!("Error al buscar subtítulos/letras: {e}"))?
 }
 
 #[tauri::command]
 async fn move_media_file(file_path: String, target_folder: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let raw_file = Path::new(&file_path);
         let raw_folder = Path::new(&target_folder);
         if std::fs::symlink_metadata(raw_file)
@@ -758,31 +770,31 @@ async fn move_media_file(file_path: String, target_folder: String) -> Result<Str
 
 #[tauri::command]
 async fn delete_media_file(app: AppHandle, file_path: String) -> Result<(), String> {
-    let raw = PathBuf::from(&file_path);
-    let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
-        .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
-    if !canonical.is_file() {
-        return Err("El archivo no existe.".to_string());
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = PathBuf::from(&file_path);
+        let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
+            .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
+        if !canonical.is_file() {
+            return Err("El archivo no existe.".to_string());
+        }
 
-    let mut to_delete = vec![canonical.to_string_lossy().to_string()];
-    let sidecars = lyrics::discover_sidecars(&canonical);
-    for (_lang, sub_path) in sidecars.subtitles {
-        to_delete.push(sub_path.to_string_lossy().to_string());
-    }
-    if let Some(lrc_path) = sidecars.lrc {
-        to_delete.push(lrc_path.to_string_lossy().to_string());
-    }
-    if let (Some(parent), Some(stem)) = (canonical.parent(), canonical.file_stem()) {
-        for ext in ["jpg", "jpeg", "png", "webp"] {
-            let img_cand = parent.join(format!("{}.{ext}", stem.to_string_lossy()));
-            if img_cand.is_file() {
-                to_delete.push(img_cand.to_string_lossy().to_string());
+        let mut to_delete = vec![canonical.to_string_lossy().to_string()];
+        let sidecars = lyrics::discover_sidecars(&canonical);
+        for (_lang, sub_path) in sidecars.subtitles {
+            to_delete.push(sub_path.to_string_lossy().to_string());
+        }
+        if let Some(lrc_path) = sidecars.lrc {
+            to_delete.push(lrc_path.to_string_lossy().to_string());
+        }
+        if let (Some(parent), Some(stem)) = (canonical.parent(), canonical.file_stem()) {
+            for ext in ["jpg", "jpeg", "png", "webp"] {
+                let img_cand = parent.join(format!("{}.{ext}", stem.to_string_lossy()));
+                if img_cand.is_file() {
+                    to_delete.push(img_cand.to_string_lossy().to_string());
+                }
             }
         }
-    }
 
-    tokio::task::spawn_blocking(move || {
         downloader::remove_playlist_order_entry(&canonical);
         app.downplay()
             .delete_media(to_delete)
@@ -795,13 +807,13 @@ async fn delete_media_file(app: AppHandle, file_path: String) -> Result<(), Stri
 
 #[tauri::command]
 async fn delete_media_folder(app: AppHandle, folder_path: String) -> Result<(), String> {
-    let raw = PathBuf::from(&folder_path);
-    let canonical = media_protocol::canonicalize_deletable_subdir(&raw)
-        .ok_or_else(|| "Carpeta fuera de directorios permitidos o protegida.".to_string())?;
-    if !canonical.is_dir() {
-        return Err("La carpeta no existe.".to_string());
-    }
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = PathBuf::from(&folder_path);
+        let canonical = media_protocol::canonicalize_deletable_subdir(&raw)
+            .ok_or_else(|| "Carpeta fuera de directorios permitidos o protegida.".to_string())?;
+        if !canonical.is_dir() {
+            return Err("La carpeta no existe.".to_string());
+        }
         let mut files = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&canonical) {
             for entry in entries.flatten() {
@@ -844,13 +856,13 @@ async fn save_manual_lyrics_for_file(
     file_path: String,
     lrc_content: String,
 ) -> Result<(), String> {
-    let raw = PathBuf::from(&file_path);
-    let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
-        .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
     let lyrics_cache_dir = persistent_lyrics_dir(&app);
     let eng = engine::for_app(&app);
     let app_write = app.clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = PathBuf::from(&file_path);
+        let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
+            .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
         let overwrite = |target: &Path, temp: &Path| -> bool {
             app_write
                 .downplay()
@@ -883,25 +895,26 @@ async fn fetch_lyrics_for_file(
     artist: Option<String>,
     duration_secs: Option<f64>,
 ) -> Result<bool, String> {
-    let raw = PathBuf::from(&file_path);
-    let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
-        .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
-
     let eng = engine::for_app(&app);
-    let stem = canonical
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_string();
-    let (inferred_track, inferred_artist) = lyrics::infer_track_artist_from_stem(&stem);
-
     let eng_tags = std::sync::Arc::clone(&eng);
-    let can_tags = canonical.clone();
-    let (tag_title, tag_artist) = tokio::task::spawn_blocking(move || {
-        lyrics::read_embedded_audio_tags(eng_tags.as_ref(), &can_tags).unwrap_or((None, None))
-    })
-    .await
-    .unwrap_or((None, None));
+    let (canonical, inferred_track, inferred_artist, tag_title, tag_artist) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let raw = PathBuf::from(&file_path);
+            let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
+                .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
+            let stem = canonical
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let (inferred_track, inferred_artist) = lyrics::infer_track_artist_from_stem(&stem);
+            let (tag_title, tag_artist) =
+                lyrics::read_embedded_audio_tags(eng_tags.as_ref(), &canonical)
+                    .unwrap_or((None, None));
+            Ok::<_, String>((canonical, inferred_track, inferred_artist, tag_title, tag_artist))
+        })
+        .await
+        .map_err(|e| format!("Error al leer archivo de audio: {e}"))??;
 
     let clean_title = title
         .as_deref()
@@ -994,8 +1007,11 @@ pub fn run() {
         .plugin(tauri_plugin_downplay::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("local-media", |ctx, request| {
-            media_protocol::handle_request(ctx, request)
+        .register_asynchronous_uri_scheme_protocol("local-media", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                let resp = media_protocol::handle_request_sync(request);
+                responder.respond(resp);
+            });
         })
         .invoke_handler(tauri::generate_handler![
             get_video_info,

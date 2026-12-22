@@ -16,8 +16,9 @@ import { DownloadTask } from '../../../shared/types';
 import { LyricsSearchCandidate, PlatformService } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { formatDuration } from '../../analyzer/domain/timeRange';
+import { LruMap } from '../../../shared/lib/lruMap';
 
-const durationProbeCache = new Map<string, number>();
+const durationProbeCache = new LruMap<string, number>(200);
 const MAX_LRC_FILE_BYTES = 512 * 1024; // 512 KB
 
 interface LyricsBatchResultModalProps {
@@ -293,6 +294,8 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                         <img
                           src={item.thumbnail}
                           alt={item.title}
+                          loading="lazy"
+                          decoding="async"
                           draggable={false}
                           className="w-full h-full object-cover"
                         />

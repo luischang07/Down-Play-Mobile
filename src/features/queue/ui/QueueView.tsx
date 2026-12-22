@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -52,7 +52,6 @@ interface QueueTaskRowProps {
   isFirstPending: boolean;
   isLastPending: boolean;
   canReorderPending: boolean;
-  completedPlaylist: DownloadTask[];
   onMoveTaskToTop: (taskId: string) => void;
   onMoveTaskUp: (taskId: string) => void;
   onMoveTaskDown: (taskId: string) => void;
@@ -62,7 +61,7 @@ interface QueueTaskRowProps {
   onRetryTask: (taskId: string) => void;
   onRemoveTask: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
-  onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
+  onPlayCompletedTask: (task: DownloadTask) => void;
 }
 
 const QueueTaskRow = memo<QueueTaskRowProps>(({
@@ -70,7 +69,6 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
   isFirstPending,
   isLastPending,
   canReorderPending,
-  completedPlaylist,
   onMoveTaskToTop,
   onMoveTaskUp,
   onMoveTaskDown,
@@ -80,7 +78,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
   onRetryTask,
   onRemoveTask,
   onOpenLocation,
-  onPlayMedia,
+  onPlayCompletedTask,
 }) => {
   const { language, t } = useLanguage();
   return (
@@ -91,6 +89,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
             src={task.thumbnail}
             alt={task.title}
             loading="lazy"
+            decoding="async"
             className="w-20 h-12 rounded-[7px] object-cover bg-black/40 flex-shrink-0"
           />
         ) : (
@@ -271,7 +270,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onPlayMedia(task, completedPlaylist)}
+              onClick={() => onPlayCompletedTask(task)}
               className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
             >
               <Play className="w-3.5 h-3.5" />
@@ -427,6 +426,14 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
   const fallbackMetrics =
     !queueSpeed || !queueEta ? computeQueueMetrics(activeTasks, countPending) : null;
+  const completedTasksRef = useRef<DownloadTask[]>(completedTasks);
+  completedTasksRef.current = completedTasks;
+  const handlePlayCompletedTask = useCallback(
+    (task: DownloadTask) => {
+      onPlayMedia(task, completedTasksRef.current);
+    },
+    [onPlayMedia]
+  );
   const currentSpeed =
     queueSpeed ||
     fallbackMetrics?.formattedSpeed ||
@@ -658,7 +665,6 @@ export const QueueView: React.FC<QueueViewProps> = ({
               isFirstPending={task.id === firstPendingId}
               isLastPending={task.id === lastPendingId}
               canReorderPending={pendingIds.length > 1}
-              completedPlaylist={completedTasks}
               onMoveTaskToTop={onMoveTaskToTop}
               onMoveTaskUp={onMoveTaskUp}
               onMoveTaskDown={onMoveTaskDown}
@@ -668,7 +674,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
               onRetryTask={onRetryTask}
               onRemoveTask={onRemoveTask}
               onOpenLocation={onOpenLocation}
-              onPlayMedia={onPlayMedia}
+              onPlayCompletedTask={handlePlayCompletedTask}
             />
           ))}
         </div>

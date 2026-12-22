@@ -17,6 +17,7 @@ import { PlayerSheet } from './PlayerSheet';
 import { VideoSlotRect } from './FloatingCorner';
 import { MiniPlayerStrip } from './MiniPlayerStrip';
 import { isSafeLocalSidecarUrl, isSafeMediaImageUrl } from '../shared/lib/safeUrl';
+import { getPlaybackTime, resetPlaybackTime, setPlaybackTime } from './playbackTimeStore';
 
 interface PlayerHostProps {
   task: DownloadTask | null;
@@ -75,7 +76,6 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [videoResolution, setVideoResolution] = useState('');
@@ -148,13 +148,19 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
 
   useEffect(() => {
     if (viewMode === 'full' && videoRef.current) {
-      setCurrentTime(videoRef.current.currentTime || 0);
+      const vid = videoRef.current;
+      setPlaybackTime(
+        vid.currentTime || 0,
+        Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : undefined
+      );
     }
   }, [viewMode]);
 
   useEffect(() => {
     userPausedRef.current = !autoPlay;
     setVideoResolution('');
+    setDuration(0);
+    resetPlaybackTime();
   }, [task?.id, task?.filePath, autoPlay]);
 
   // Keep playing in background when user backgrounds/locks phone (overrules Chromium WebView background auto-pause)
@@ -283,6 +289,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   );
 
   const fsTransitionTimerRef = useRef<number | null>(null);
+  const bgResumeTimerRef = useRef<number | null>(null);
 
   const handleFullscreenChange = useCallback(
     (fs: boolean) => {
@@ -310,6 +317,11 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     return () => {
       if (fsTransitionTimerRef.current !== null) {
         window.clearTimeout(fsTransitionTimerRef.current);
+        fsTransitionTimerRef.current = null;
+      }
+      if (bgResumeTimerRef.current !== null) {
+        window.clearTimeout(bgResumeTimerRef.current);
+        bgResumeTimerRef.current = null;
       }
     };
   }, []);
@@ -413,7 +425,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
           ? overridePosSec
           : vid && Number.isFinite(vid.currentTime)
             ? vid.currentTime
-            : currentTime;
+            : getPlaybackTime().currentTime;
       const liveDur =
         vid && Number.isFinite(vid.duration) && vid.duration > 0
           ? vid.duration
@@ -435,7 +447,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         hasNext: playlist.length > 1,
       });
     },
-    [task, isAudio, duration, isPlaying, playlist.length, currentTime]
+    [task, isAudio, duration, isPlaying, playlist.length]
   );
 
   // Sync Media3 PlaybackService
@@ -465,7 +477,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
       } else if (action === 'seekTo' && typeof posMs === 'number') {
         const targetSec = Math.max(0, Math.min(vid.duration || posMs / 1000, posMs / 1000));
         vid.currentTime = targetSec;
-        setCurrentTime(targetSec);
+        setPlaybackTime(targetSec, Number.isFinite(vid.duration) ? vid.duration : undefined);
         syncNativePlaybackState(targetSec);
       }
     });
@@ -567,6 +579,10 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         autoPlay={autoPlay}
         playsInline
         onPlay={() => {
+          if (bgResumeTimerRef.current !== null) {
+            window.clearTimeout(bgResumeTimerRef.current);
+            bgResumeTimerRef.current = null;
+          }
           userPausedRef.current = false;
           setIsPlaying(true);
         }}
@@ -574,7 +590,11 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
           const vid = e.currentTarget;
           // If WebView auto-paused because the app went to background while playing, resume immediately
           if (document.hidden && !userPausedRef.current && !vid.ended) {
-            window.setTimeout(() => {
+            if (bgResumeTimerRef.current !== null) {
+              window.clearTimeout(bgResumeTimerRef.current);
+            }
+            bgResumeTimerRef.current = window.setTimeout(() => {
+              bgResumeTimerRef.current = null;
               if (!userPausedRef.current && videoRef.current?.paused && !videoRef.current.ended) {
                 videoRef.current.play().catch(() => {});
               }
@@ -597,27 +617,28 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
           if (vid.videoHeight > 0) {
             setVideoResolution(vid.videoHeight >= 2160 ? '4K' : `${vid.videoHeight}p`);
           }
+          let initialTime = vid.currentTime || 0;
           if (!autoPlay && mediaKey && Number.isFinite(d) && d > 0) {
             const saved = loadPlaybackPosition(mediaKey);
             if (saved && saved.currentTime > 0 && saved.currentTime < d - 1) {
               vid.currentTime = saved.currentTime;
-              setCurrentTime(saved.currentTime);
+              initialTime = saved.currentTime;
             }
           }
+          setPlaybackTime(initialTime, Number.isFinite(d) ? d : 0);
         }}
         onSeeked={(e) => {
           const t = e.currentTarget.currentTime;
-          setCurrentTime(t);
+          const d = e.currentTarget.duration;
+          setPlaybackTime(t, Number.isFinite(d) ? d : undefined);
           syncNativePlaybackState(t);
         }}
         onTimeUpdate={(e) => {
           const t = e.currentTarget.currentTime;
           const d = e.currentTarget.duration;
-          // Avoid 4Hz React re-renders of PlayerHost while minimized (keeps mini-player drag at 60-120fps)
-          if (viewModeRef.current === 'full') {
-            setCurrentTime(t);
-          }
-          // Throttle synchronous localStorage writes to every 3s to prevent WebView frame drops
+          // Push to external playbackTimeStore so only subscribed scrubber/time/subtitle leaves re-render
+          setPlaybackTime(t, Number.isFinite(d) ? d : undefined);
+          // Throttle playback position saves to every 3s
           const now = performance.now();
           if (mediaKey && Number.isFinite(d) && d > 0 && now - lastSavedPosAtRef.current >= 3000) {
             lastSavedPosAtRef.current = now;
@@ -639,7 +660,6 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
             isAudio={isAudio}
             isSystemPip={isSystemPip}
             isPlaying={isPlaying}
-            currentTime={currentTime}
             duration={duration}
             isShuffle={isShuffle}
             repeatMode={repeatMode}

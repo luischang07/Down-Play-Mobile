@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   VttCue,
   SubtitleStyleConfig,
@@ -30,6 +30,14 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
 }) => {
   const [dragSubPos, setDragSubPos] = useState<{ x: number; y: number } | null>(null);
   const subBoxRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
 
   const activeCues = useMemo(
     () => findActiveVttCues(cues, currentTime),
@@ -49,6 +57,8 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
     const halfH = Math.min(48, ((boxRect.height / 2) / containerRect.height) * 100 + 1.5);
     let latestPos: { x: number; y: number } | null = null;
 
+    dragCleanupRef.current?.();
+
     const onMove = (ev: PointerEvent) => {
       const rawX = ((ev.clientX - offsetX - containerRect.left) / containerRect.width) * 100;
       const rawY = ((ev.clientY - offsetY - containerRect.top) / containerRect.height) * 100;
@@ -58,10 +68,17 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
       setDragSubPos({ x, y });
     };
 
-    const onUp = () => {
+    const detach = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (dragCleanupRef.current === detach) {
+        dragCleanupRef.current = null;
+      }
+    };
+
+    const onUp = () => {
+      detach();
       setDragSubPos(null);
       if (latestPos) {
         onUpdateStyle({
@@ -71,6 +88,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
       }
     };
 
+    dragCleanupRef.current = detach;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
