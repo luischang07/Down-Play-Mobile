@@ -1,5 +1,8 @@
 use crate::application::downloader::{PlaylistEntry, append_cookie_args};
 use crate::engine::MediaEngine;
+use crate::infrastructure::http::{
+    MAX_API_JSON_BYTES, MAX_HTML_PAGE_BYTES, read_json_capped, read_text_capped,
+};
 use regex::Regex;
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -14,6 +17,16 @@ use tokio::sync::Semaphore;
 pub const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 pub const MAX_IMPORTED_TRACKS: usize = 2000;
+pub const MAX_PLAYLIST_TEXT_BYTES: usize = 2 * 1024 * 1024; // 2 MB
+
+pub fn validate_match_tracks_count(count: usize) -> Result<(), String> {
+    if count > MAX_IMPORTED_TRACKS {
+        return Err(format!(
+            "Too many tracks to match (max {MAX_IMPORTED_TRACKS})."
+        ));
+    }
+    Ok(())
+}
 const YTM_INNERTUBE_CLIENT_VERSION: &str = "1.20260101.01.00";
 const YTM_INNERTUBE_CLIENT_NAME_ID: &str = "67";
 const YTM_SONGS_SEARCH_PARAMS: &str = "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D";
@@ -929,6 +942,9 @@ pub fn parse_playlist_text(
     content: &str,
     filename_hint: Option<&str>,
 ) -> Result<ExternalPlaylist, String> {
+    if content.len() > MAX_PLAYLIST_TEXT_BYTES {
+        return Err("ERR_TEXT_TOO_LARGE".to_string());
+    }
     let clean = content.trim_start_matches('\u{feff}');
     if clean.trim().is_empty() {
         return Err("ERR_TEXT_EMPTY".to_string());
@@ -971,14 +987,14 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
             let (kind, id) = extract_kind_and_id(parsed.path(), &["playlist", "album"])
                 .ok_or_else(|| "URL de Spotify no contiene un ID válido.".to_string())?;
             let embed_url = format!("https://open.spotify.com/embed/{kind}/{id}");
-            let html = client
+            let resp = client
                 .get(&embed_url)
                 .send()
                 .await
                 .map_err(|e| format!("Error conectando con Spotify: {e}"))?
                 .error_for_status()
-                .map_err(|e| format!("Spotify rechazó la solicitud: {e}"))?
-                .text()
+                .map_err(|e| format!("Spotify rechazó la solicitud: {e}"))?;
+            let html = read_text_capped(resp, MAX_HTML_PAGE_BYTES)
                 .await
                 .map_err(|e| format!("Error leyendo respuesta de Spotify: {e}"))?;
             parse_spotify_embed_html(&html)
@@ -987,14 +1003,14 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
             let (kind, id) = extract_kind_and_id(parsed.path(), &["playlist", "album"])
                 .ok_or_else(|| "URL de Deezer no contiene un ID válido.".to_string())?;
             let api_url = format!("https://api.deezer.com/{kind}/{id}");
-            let json = client
+            let resp = client
                 .get(&api_url)
                 .send()
                 .await
                 .map_err(|e| format!("Error conectando con Deezer: {e}"))?
                 .error_for_status()
-                .map_err(|e| format!("Deezer rechazó la solicitud: {e}"))?
-                .json::<serde_json::Value>()
+                .map_err(|e| format!("Deezer rechazó la solicitud: {e}"))?;
+            let json: serde_json::Value = read_json_capped(resp, MAX_API_JSON_BYTES)
                 .await
                 .map_err(|e| format!("Error leyendo JSON de Deezer: {e}"))?;
             let mut pl = parse_deezer_playlist_json(&json)?;
@@ -1019,7 +1035,9 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
                 if !resp.status().is_success() {
                     break;
                 }
-                let Ok(page_json) = resp.json::<serde_json::Value>().await else {
+                let Ok(page_json) =
+                    read_json_capped::<serde_json::Value>(resp, MAX_API_JSON_BYTES).await
+                else {
                     break;
                 };
                 if let Some(arr) = page_json["data"].as_array() {
@@ -1035,27 +1053,27 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
             Ok(pl)
         }
         "apple" => {
-            let html = client
+            let resp = client
                 .get(parsed.as_str())
                 .send()
                 .await
                 .map_err(|e| format!("Error conectando con Apple Music: {e}"))?
                 .error_for_status()
-                .map_err(|e| format!("Apple Music rechazó la solicitud: {e}"))?
-                .text()
+                .map_err(|e| format!("Apple Music rechazó la solicitud: {e}"))?;
+            let html = read_text_capped(resp, MAX_HTML_PAGE_BYTES)
                 .await
                 .map_err(|e| format!("Error leyendo Apple Music: {e}"))?;
             parse_apple_music_html(&html)
         }
         "amazon" => {
-            let html = client
+            let resp = client
                 .get(parsed.as_str())
                 .send()
                 .await
                 .map_err(|e| format!("Error conectando con Amazon Music: {e}"))?
                 .error_for_status()
-                .map_err(|e| format!("Amazon Music rechazó la solicitud: {e}"))?
-                .text()
+                .map_err(|e| format!("Amazon Music rechazó la solicitud: {e}"))?;
+            let html = read_text_capped(resp, MAX_HTML_PAGE_BYTES)
                 .await
                 .map_err(|e| format!("Error leyendo Amazon Music: {e}"))?;
             parse_amazon_music_html(&html)
@@ -1915,7 +1933,7 @@ async fn search_yt_music_songs(query: &str) -> Vec<MatchCandidate> {
     if !resp.status().is_success() {
         return Vec::new();
     }
-    let Ok(json) = resp.json::<serde_json::Value>().await else {
+    let Ok(json) = read_json_capped::<serde_json::Value>(resp, MAX_API_JSON_BYTES).await else {
         return Vec::new();
     };
     parse_yt_music_search_json(&json)
@@ -1941,7 +1959,7 @@ async fn search_youtube_http(query: &str) -> Vec<MatchCandidate> {
     if !resp.status().is_success() {
         return Vec::new();
     }
-    let Ok(html) = resp.text().await else {
+    let Ok(html) = read_text_capped(resp, MAX_HTML_PAGE_BYTES).await else {
         return Vec::new();
     };
     parse_youtube_search_html(&html)
@@ -2179,7 +2197,7 @@ async fn rank_audio_candidates(
 
 pub async fn match_tracks_with_yt_dlp<F>(
     engine: Arc<dyn MediaEngine>,
-    tracks: Vec<ImportedTrack>,
+    mut tracks: Vec<ImportedTrack>,
     mode: &str,
     session_id: String,
     cookies_browser: Option<String>,
@@ -2189,6 +2207,7 @@ pub async fn match_tracks_with_yt_dlp<F>(
 where
     F: Fn(usize, usize, MatchedTrack) + Send + Sync + 'static,
 {
+    tracks.truncate(MAX_IMPORTED_TRACKS);
     let total = tracks.len();
     let mode_norm = if mode.eq_ignore_ascii_case("video") {
         "video".to_string()
@@ -2952,6 +2971,17 @@ mod tests {
             isrc: None,
         };
         assert!(score_youtube_candidate(&fake_track, &what_is_love, "audio") < 10.0);
+    }
+
+    #[test]
+    fn playlist_import_enforces_text_and_track_count_caps() {
+        let oversized = "a".repeat(MAX_PLAYLIST_TEXT_BYTES + 1);
+        assert_eq!(
+            parse_playlist_text(&oversized, Some("huge.txt")).unwrap_err(),
+            "ERR_TEXT_TOO_LARGE"
+        );
+        assert!(validate_match_tracks_count(MAX_IMPORTED_TRACKS).is_ok());
+        assert!(validate_match_tracks_count(MAX_IMPORTED_TRACKS + 1).is_err());
     }
 }
 

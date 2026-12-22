@@ -34,6 +34,27 @@ object MediaStoreBridge {
     fun cacheStagingDir(context: Context): File =
         File(context.cacheDir, "staging")
 
+    internal fun isWithinDirectory(file: File, dir: File): Boolean {
+        val canonicalFile = file.canonicalFile
+        val canonicalDir = dir.canonicalFile
+        val dirPrefix = if (canonicalDir.path.endsWith(File.separator)) {
+            canonicalDir.path
+        } else {
+            "${canonicalDir.path}${File.separator}"
+        }
+        return canonicalFile.path.startsWith(dirPrefix)
+    }
+
+    internal fun isAllowedMediaPath(context: Context, file: File): Boolean {
+        val allowedDirs = listOf(
+            privateMediaDir(context),
+            publicMusicDir(),
+            publicMoviesDir(),
+            cacheStagingDir(context)
+        )
+        return allowedDirs.any { isWithinDirectory(file, it) }
+    }
+
     fun requiredPermissions(): Array<String> {
         return when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
@@ -79,8 +100,11 @@ object MediaStoreBridge {
         subdir: String?,
         publicStorage: Boolean
     ): String {
-        val srcFile = File(tempPath)
-        if (!srcFile.exists()) {
+        val srcFile = File(tempPath).canonicalFile
+        if (!isWithinDirectory(srcFile, cacheStagingDir(context))) {
+            throw SecurityException("Source file must reside inside cache staging directory")
+        }
+        if (!srcFile.isFile) {
             throw IllegalArgumentException("Source file does not exist: $tempPath")
         }
 
@@ -259,10 +283,19 @@ object MediaStoreBridge {
         targetPath: String,
         tempPath: String
     ): Boolean {
-        val src = File(tempPath)
+        val src = File(tempPath).canonicalFile
+        if (!isAllowedMediaPath(context, src)) {
+            throw SecurityException("Source file is outside allowed media directories")
+        }
         if (!src.isFile || src.length() == 0L) return false
 
-        val uri = resolveMediaUris(context, listOf(targetPath)).firstOrNull()
+        val target = File(targetPath).canonicalFile
+        if (!isAllowedMediaPath(context, target)) {
+            throw SecurityException("Target file is outside allowed media directories")
+        }
+
+        val uri = resolveMediaUris(context, listOf(target.path)).firstOrNull()
+            ?: resolveMediaUris(context, listOf(targetPath)).firstOrNull()
         if (uri != null) {
             val wrote = runCatching {
                 context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
@@ -276,7 +309,7 @@ object MediaStoreBridge {
         }
 
         return runCatching {
-            src.copyTo(File(targetPath), overwrite = true)
+            src.copyTo(target, overwrite = true)
             true
         }.getOrDefault(false)
     }
@@ -286,12 +319,20 @@ object MediaStoreBridge {
         paths: List<String>,
         onResult: (Boolean, Int) -> Unit
     ) {
-        val uris = resolveMediaUris(activity, paths)
+        val safeFiles = paths.mapNotNull { raw ->
+            runCatching { File(raw).canonicalFile }.getOrNull()?.takeIf { isAllowedMediaPath(activity, it) }
+        }
+        if (safeFiles.isEmpty()) {
+            onResult(false, 0)
+            return
+        }
+        val safePaths = safeFiles.map { it.path }
+        val uris = resolveMediaUris(activity, safePaths)
         var directDeleted = 0
 
         if (uris.isEmpty()) {
-            for (p in paths) {
-                if (File(p).delete()) directDeleted++
+            for (f in safeFiles) {
+                if (f.delete()) directDeleted++
             }
             onResult(directDeleted > 0, directDeleted)
             return
@@ -302,11 +343,10 @@ object MediaStoreBridge {
             pendingDeleteCallback = { ok ->
                 if (ok) {
                     // Clean up any private files or sidecars not covered by MediaStore
-                    for (p in paths) {
-                        val f = File(p)
+                    for (f in safeFiles) {
                         if (f.exists()) f.delete()
                     }
-                    onResult(true, paths.size)
+                    onResult(true, safeFiles.size)
                 } else {
                     onResult(false, 0)
                 }
@@ -325,8 +365,7 @@ object MediaStoreBridge {
                     directDeleted++
                 }
             }
-            for (p in paths) {
-                val f = File(p)
+            for (f in safeFiles) {
                 if (f.exists() && f.delete()) directDeleted++
             }
             onResult(directDeleted > 0, directDeleted)

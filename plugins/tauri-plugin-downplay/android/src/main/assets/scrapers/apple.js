@@ -39,7 +39,7 @@
   function send(payload) {
     if (sent) return;
     sent = true;
-    window.__dpSendBridgePayload(NONCE, payload);
+    __dpSendBridgePayload(NONCE, payload);
   }
 
   const startedAt = Date.now();

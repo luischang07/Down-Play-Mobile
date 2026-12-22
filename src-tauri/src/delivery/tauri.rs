@@ -123,7 +123,7 @@ fn get_default_dir(app: AppHandle) -> Result<String, String> {
             let _ = media_protocol::register_existing_root(Path::new(&dirs.music_dir));
         }
         if !dirs.private_dir.is_empty() {
-            let _ = media_protocol::register_existing_root(Path::new(&dirs.private_dir));
+            let _ = media_protocol::register_app_media_root(Path::new(&dirs.private_dir));
         }
         if !dirs.movies_dir.is_empty() {
             let _ = media_protocol::register_existing_root(Path::new(&dirs.movies_dir));
@@ -174,7 +174,14 @@ fn collect_media_from_dir(
         }
         let path = entry.path();
         if file_type.is_dir() && max_depth > 0 {
-            if media_protocol::is_safe_user_dir(&path) {
+            let safe_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| !n.starts_with('.') && !n.eq_ignore_ascii_case("appdata"));
+            if safe_name
+                && (media_protocol::is_safe_user_dir(&path)
+                    || media_protocol::canonicalize_within_allowed_roots(&path).is_some())
+            {
                 let child_folder = path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -341,6 +348,64 @@ fn persistent_thumbs_dir(app: &AppHandle) -> Option<PathBuf> {
         .map(|d| d.join("thumbs"))
 }
 
+fn register_validated_scan_root(app: &AppHandle, dir: &Path) -> Result<PathBuf, String> {
+    if std::fs::symlink_metadata(dir)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Directorio simbólico no permitido.".to_string());
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let canonical = std::fs::canonicalize(dir)
+            .map_err(|_| "El directorio seleccionado no existe o no es accesible.".to_string())?;
+        if !canonical.is_dir() {
+            return Err("El directorio seleccionado no es válido.".to_string());
+        }
+
+        let pub_dirs = app.downplay().get_public_dirs().ok();
+        if let Some(ref pd) = pub_dirs {
+            if !pd.private_dir.is_empty() {
+                if let Ok(priv_can) = std::fs::canonicalize(&pd.private_dir) {
+                    if canonical.starts_with(&priv_can) {
+                        return media_protocol::register_app_media_root(&canonical);
+                    }
+                }
+            }
+        }
+
+        if !media_protocol::is_safe_user_dir(dir) || !media_protocol::is_safe_user_dir(&canonical) {
+            return Err("Directorio no permitido por política de seguridad.".to_string());
+        }
+
+        let in_allowed_storage = canonical.starts_with(Path::new("/storage/emulated/0"))
+            || canonical.starts_with(Path::new("/sdcard"))
+            || tauri_plugin_downplay::is_picked_folder(&canonical)
+            || pub_dirs.as_ref().is_some_and(|pd| {
+                (!pd.music_dir.is_empty()
+                    && std::fs::canonicalize(&pd.music_dir)
+                        .map(|p| canonical.starts_with(p))
+                        .unwrap_or(false))
+                    || (!pd.movies_dir.is_empty()
+                        && std::fs::canonicalize(&pd.movies_dir)
+                            .map(|p| canonical.starts_with(p))
+                            .unwrap_or(false))
+            });
+
+        if !in_allowed_storage {
+            return Err("Directorio fuera de ubicaciones multimedia permitidas.".to_string());
+        }
+        return media_protocol::register_existing_root(&canonical);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        media_protocol::register_existing_root(dir)
+    }
+}
+
 fn scan_dirs_with_thumbs(app: &AppHandle, dirs: Vec<PathBuf>) -> Vec<LibraryScanItem> {
     let thumbs_cache_dir = persistent_thumbs_dir(app)
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
@@ -351,7 +416,7 @@ fn scan_dirs_with_thumbs(app: &AppHandle, dirs: Vec<PathBuf>) -> Vec<LibraryScan
     let mut thumb_jobs = Vec::new();
 
     for dir in dirs {
-        if dir.is_dir() && media_protocol::register_existing_root(&dir).is_ok() {
+        if dir.is_dir() && register_validated_scan_root(app, &dir).is_ok() {
             collect_media_from_dir(
                 &dir,
                 &mut items,
@@ -463,7 +528,6 @@ async fn scan_android_library(
         if let Some(custom) = clean_custom {
             if !is_default_downplay_dir {
                 let p = PathBuf::from(custom);
-                let _ = media_protocol::register_existing_root(&p);
                 return scan_dirs_with_thumbs(&app, vec![p]);
             }
         }
@@ -471,18 +535,14 @@ async fn scan_android_library(
         if let Some(pd) = pub_dirs {
             if public_storage {
                 if !pd.music_dir.is_empty() {
-                    let p = PathBuf::from(pd.music_dir);
-                    let _ = media_protocol::register_existing_root(&p);
-                    dirs.push(p);
+                    dirs.push(PathBuf::from(pd.music_dir));
                 }
                 if !pd.movies_dir.is_empty() {
-                    let p = PathBuf::from(pd.movies_dir);
-                    let _ = media_protocol::register_existing_root(&p);
-                    dirs.push(p);
+                    dirs.push(PathBuf::from(pd.movies_dir));
                 }
             } else if !pd.private_dir.is_empty() {
                 let p = PathBuf::from(pd.private_dir);
-                let _ = media_protocol::register_existing_root(&p);
+                let _ = media_protocol::register_app_media_root(&p);
                 dirs.push(p);
             }
         }
@@ -492,6 +552,8 @@ async fn scan_android_library(
     .unwrap_or_default()
 }
 
+const MAX_PLAYLIST_ORDER_JSON_BYTES: usize = 512 * 1024;
+
 #[tauri::command]
 async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
     let trimmed = dir_path.trim();
@@ -499,10 +561,28 @@ async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
         return Err("Missing directory path".to_string());
     }
     let dir = Path::new(trimmed);
-    if !media_protocol::is_safe_user_dir(dir) {
-        return Err("Invalid directory path".to_string());
+    if tokio::fs::symlink_metadata(dir)
+        .await
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Symlink directory not allowed".to_string());
     }
-    let order_path = dir.join(".downplay-order.json");
+    let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
+        .ok_or_else(|| "Directory outside allowed roots".to_string())?;
+    let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
+    match tokio::fs::symlink_metadata(&order_path).await {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("Symlink playlist order file not allowed".to_string());
+            }
+            if meta.len() > MAX_PLAYLIST_ORDER_JSON_BYTES as u64 {
+                return Err("Playlist order file exceeds size limit".to_string());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("{}".to_string()),
+        Err(e) => return Err(format!("Failed to inspect playlist order: {e}")),
+    }
     match tokio::fs::read_to_string(&order_path).await {
         Ok(content) => Ok(content),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
@@ -516,12 +596,31 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
     if trimmed.is_empty() {
         return Err("Missing directory path".to_string());
     }
-    let dir = Path::new(trimmed);
-    if !media_protocol::is_safe_user_dir(dir) {
-        return Err("Invalid directory path".to_string());
+    if json.len() > MAX_PLAYLIST_ORDER_JSON_BYTES {
+        return Err("Playlist order payload exceeds 512 KB limit".to_string());
     }
-    let order_path = dir.join(".downplay-order.json");
-    tokio::fs::write(&order_path, json.as_bytes())
+    let parsed: HashMap<String, u32> = serde_json::from_str(&json)
+        .map_err(|_| "Invalid playlist order JSON".to_string())?;
+    let sanitized_json = serde_json::to_string_pretty(&parsed)
+        .map_err(|e| format!("Failed to serialize playlist order: {e}"))?;
+
+    let dir = Path::new(trimmed);
+    if tokio::fs::symlink_metadata(dir)
+        .await
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Symlink directory not allowed".to_string());
+    }
+    let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
+        .ok_or_else(|| "Directory outside allowed roots".to_string())?;
+    let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
+    if let Ok(meta) = tokio::fs::symlink_metadata(&order_path).await {
+        if meta.file_type().is_symlink() {
+            return Err("Symlink playlist order file not allowed".to_string());
+        }
+    }
+    tokio::fs::write(&order_path, sanitized_json.as_bytes())
         .await
         .map_err(|e| format!("Failed to save playlist order: {e}"))
 }
@@ -632,10 +731,25 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
 #[tauri::command]
 async fn move_media_file(file_path: String, target_folder: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let moved = media_protocol::move_media_file_to_dir(
-            Path::new(&file_path),
-            Path::new(&target_folder),
-        )?;
+        let raw_file = Path::new(&file_path);
+        let raw_folder = Path::new(&target_folder);
+        if std::fs::symlink_metadata(raw_file)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+            || std::fs::symlink_metadata(raw_folder)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+        {
+            return Err("No se permiten enlaces simbólicos.".to_string());
+        }
+        let canonical_file = media_protocol::canonicalize_within_allowed_roots(raw_file)
+            .ok_or_else(|| "Archivo fuera de carpetas permitidas.".to_string())?;
+        let canonical_folder = media_protocol::canonicalize_within_allowed_roots(raw_folder)
+            .ok_or_else(|| "Carpeta de destino fuera de directorios permitidos.".to_string())?;
+        if !media_protocol::is_playable_media_ext(&canonical_file) {
+            return Err("Tipo de archivo no permitido.".to_string());
+        }
+        let moved = media_protocol::move_media_file_to_dir(&canonical_file, &canonical_folder)?;
         Ok(moved.to_string_lossy().to_string())
     })
     .await
@@ -682,8 +796,8 @@ async fn delete_media_file(app: AppHandle, file_path: String) -> Result<(), Stri
 #[tauri::command]
 async fn delete_media_folder(app: AppHandle, folder_path: String) -> Result<(), String> {
     let raw = PathBuf::from(&folder_path);
-    let canonical = media_protocol::canonicalize_within_allowed_roots(&raw)
-        .ok_or_else(|| "Carpeta fuera de directorios permitidos.".to_string())?;
+    let canonical = media_protocol::canonicalize_deletable_subdir(&raw)
+        .ok_or_else(|| "Carpeta fuera de directorios permitidos o protegida.".to_string())?;
     if !canonical.is_dir() {
         return Err("La carpeta no existe.".to_string());
     }
@@ -697,9 +811,14 @@ async fn delete_media_folder(app: AppHandle, folder_path: String) -> Result<(), 
             }
         }
         if !files.is_empty() {
-            let _ = app.downplay().delete_media(files);
+            app.downplay()
+                .delete_media(files)
+                .map_err(|e| format!("No se pudieron eliminar los archivos de la carpeta: {e}"))?;
         }
-        let _ = std::fs::remove_dir_all(&canonical);
+        if canonical.exists() {
+            std::fs::remove_dir_all(&canonical)
+                .map_err(|e| format!("No se pudo eliminar la carpeta: {e}"))?;
+        }
         Ok(())
     })
     .await
@@ -839,6 +958,7 @@ async fn match_imported_tracks(
     cookies_browser: Option<String>,
     cookies_file: Option<String>,
 ) -> Result<Vec<playlist_import::MatchedTrack>, String> {
+    playlist_import::validate_match_tracks_count(tracks.len())?;
     let eng = engine::for_app(&app);
     let results = playlist_import::match_tracks_with_yt_dlp(
         eng,
@@ -914,10 +1034,13 @@ pub fn run() {
             // Pre-register media, thumbnail, and subtitle roots before the WebView mounts
             // so a restored minimized player can immediately stream video/audio and thumbnails.
             if let Ok(dirs) = app.handle().downplay().get_public_dirs() {
-                for raw in [&dirs.music_dir, &dirs.movies_dir, &dirs.private_dir] {
+                for raw in [&dirs.music_dir, &dirs.movies_dir] {
                     if !raw.is_empty() {
                         let _ = media_protocol::register_existing_root(Path::new(raw));
                     }
+                }
+                if !dirs.private_dir.is_empty() {
+                    let _ = media_protocol::register_app_media_root(Path::new(&dirs.private_dir));
                 }
             }
             if let Some(thumbs) = persistent_thumbs_dir(app.handle()) {

@@ -1,10 +1,14 @@
 use crate::engine::MediaEngine;
+use crate::infrastructure::http::{MAX_API_JSON_BYTES, read_json_capped};
 use regex::Regex;
 use reqwest::Client;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
+
+pub const MAX_TRANSLATE_LINES: usize = 500;
+pub const MAX_TRANSLATE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,8 +23,25 @@ fn lyrics_http_client() -> Option<&'static Client> {
     static LYRICS_CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     LYRICS_CLIENT
         .get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 3 {
+                    return attempt.error("Too many redirects");
+                }
+                let url = attempt.url();
+                let valid = url.scheme() == "https"
+                    && matches!(
+                        url.host_str(),
+                        Some("lrclib.net" | "clients5.google.com" | "translate.googleapis.com")
+                    );
+                if valid {
+                    attempt.follow()
+                } else {
+                    attempt.error("Redirect blocked outside lyrics allowlist")
+                }
+            });
             Client::builder()
                 .timeout(Duration::from_secs(10))
+                .redirect(policy)
                 .user_agent(concat!("Down-Play/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .ok()
@@ -308,7 +329,7 @@ pub async fn fetch_lrclib_synced_lyrics(
         };
         if let Some(resp) = resp_opt {
             if resp.status().is_success() {
-                if let Ok(rec) = resp.json::<LrclibRecord>().await {
+                if let Ok(rec) = read_json_capped::<LrclibRecord>(resp, MAX_API_JSON_BYTES).await {
                     if let Some(synced) = rec.synced_lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
                         if has_cjk_or_hangul_script(synced) {
                             return Some(synced.to_string());
@@ -331,7 +352,9 @@ pub async fn fetch_lrclib_synced_lyrics(
             .await
         {
             if resp.status().is_success() {
-                if let Ok(mut candidates) = resp.json::<Vec<LrclibRecord>>().await {
+                if let Ok(mut candidates) =
+                    read_json_capped::<Vec<LrclibRecord>>(resp, MAX_API_JSON_BYTES).await
+                {
                     if let Some(fb) = get_fallback.take() {
                         candidates.push(fb);
                     }
@@ -360,7 +383,9 @@ pub async fn fetch_lrclib_synced_lyrics(
         .await
     {
         if resp.status().is_success() {
-            if let Ok(mut candidates) = resp.json::<Vec<LrclibRecord>>().await {
+            if let Ok(mut candidates) =
+                read_json_capped::<Vec<LrclibRecord>>(resp, MAX_API_JSON_BYTES).await
+            {
                 if let Some(fb) = get_fallback.take() {
                     candidates.push(fb);
                 }
@@ -710,8 +735,7 @@ pub async fn search_lrclib_candidates(
         return Err(format!("LRCLIB search failed ({})", resp.status()));
     }
 
-    let records = resp
-        .json::<Vec<LrclibSearchRecord>>()
+    let records = read_json_capped::<Vec<LrclibSearchRecord>>(resp, MAX_API_JSON_BYTES)
         .await
         .map_err(|e| format!("Failed to parse LRCLIB response: {e}"))?;
 
@@ -1762,6 +1786,17 @@ pub async fn translate_lyrics_lines(
     lines: &[String],
     target_lang: &str,
 ) -> Result<Vec<String>, String> {
+    if lines.len() > MAX_TRANSLATE_LINES {
+        return Err(format!(
+            "Too many lyric lines to translate (max {MAX_TRANSLATE_LINES})."
+        ));
+    }
+    let total_bytes: usize = lines.iter().map(|s| s.len()).sum();
+    if total_bytes > MAX_TRANSLATE_BYTES {
+        return Err(format!(
+            "Lyrics payload exceeds maximum size of {MAX_TRANSLATE_BYTES} bytes."
+        ));
+    }
     let tl = normalize_translate_lang(target_lang)
         .ok_or_else(|| "Invalid target language.".to_string())?;
     if lines.is_empty() {
@@ -1824,7 +1859,9 @@ pub async fn translate_lyrics_lines(
             .await
         {
             Ok(resp) if resp.status().is_success() => {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Ok(json) =
+                    read_json_capped::<serde_json::Value>(resp, MAX_API_JSON_BYTES).await
+                {
                     translated_blob = parse_clients5_translate_response(&json);
                 }
             }
@@ -1851,7 +1888,9 @@ pub async fn translate_lyrics_lines(
                 .await
             {
                 Ok(resp) if resp.status().is_success() => {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Ok(json) =
+                        read_json_capped::<serde_json::Value>(resp, MAX_API_JSON_BYTES).await
+                    {
                         translated_blob = parse_google_translate_response(&json);
                     }
                 }
@@ -2211,5 +2250,16 @@ mod tests {
         let out = dedupe_subtitles_for_embed(input, Some("en,es"));
         let langs: Vec<String> = out.into_iter().map(|(l, _)| l).collect();
         assert_eq!(langs, vec!["en-US", "es-419"]);
+    }
+
+    #[tokio::test]
+    async fn translate_lyrics_lines_rejects_oversized_inputs() {
+        let too_many_lines: Vec<String> = (0..=MAX_TRANSLATE_LINES)
+            .map(|i| format!("line {i}"))
+            .collect();
+        assert!(translate_lyrics_lines(&too_many_lines, "es").await.is_err());
+
+        let huge_line = vec!["a".repeat(MAX_TRANSLATE_BYTES + 1)];
+        assert!(translate_lyrics_lines(&huge_line, "es").await.is_err());
     }
 }

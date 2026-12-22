@@ -1,3 +1,5 @@
+import { hasValidOptionalPort, isBlockedLocalOrInternalHost } from '../../../shared/lib/safeUrl.ts';
+
 const SUPPORTED_DOMAINS = [
   'youtube.com',
   'youtu.be',
@@ -100,6 +102,12 @@ export function validateMediaUrl(
     if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
       return { valid: false, reason: 'invalid' };
     }
+    if (parsed.username || parsed.password) {
+      return { valid: false, reason: 'invalid' };
+    }
+    if (!hasValidOptionalPort(parsed) || isBlockedLocalOrInternalHost(parsed.hostname)) {
+      return { valid: false, reason: 'invalid' };
+    }
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     const matchedDomain = SUPPORTED_DOMAINS.find((domain) => matchesDomain(host, domain));
     if (!hasMediaResourcePath(parsed, matchedDomain)) {
@@ -123,6 +131,14 @@ export function isSupportedAutoPasteUrl(raw: string): boolean {
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  if (!hasValidOptionalPort(parsed) || isBlockedLocalOrInternalHost(parsed.hostname)) {
     return false;
   }
 

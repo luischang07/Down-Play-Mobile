@@ -29,15 +29,25 @@ pub const ALLOWED_ORIGINS: &[&str] = &[
     "http://tauri.localhost",
     "https://tauri.localhost",
     "tauri://localhost",
+    #[cfg(debug_assertions)]
     "http://localhost:5173",
+    #[cfg(debug_assertions)]
     "http://127.0.0.1:5173",
+    #[cfg(debug_assertions)]
     "http://localhost:4000",
+    #[cfg(debug_assertions)]
     "http://127.0.0.1:4000",
 ];
 
-static ALLOWED_MEDIA_ROOTS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
+#[derive(Clone, Debug)]
+struct RegisteredRoot {
+    path: PathBuf,
+    is_internal: bool,
+}
 
-fn allowed_roots() -> &'static RwLock<Vec<PathBuf>> {
+static ALLOWED_MEDIA_ROOTS: OnceLock<RwLock<Vec<RegisteredRoot>>> = OnceLock::new();
+
+fn allowed_roots() -> &'static RwLock<Vec<RegisteredRoot>> {
     ALLOWED_MEDIA_ROOTS.get_or_init(|| RwLock::new(Vec::new()))
 }
 
@@ -71,9 +81,23 @@ pub fn is_safe_user_dir(path: &Path) -> bool {
         "sbin",
     ];
 
+    let blocked_unix_android_top_dirs = [
+        "data",
+        "system",
+        "vendor",
+        "apex",
+        "product",
+        "odm",
+    ];
+
+    let mut has_windows_prefix = false;
+    let mut first_normal_lower: Option<String> = None;
     let mut normal_index = 0usize;
     for comp in path.components() {
         match comp {
+            Component::Prefix(_) => {
+                has_windows_prefix = true;
+            }
             Component::ParentDir => return false,
             Component::Normal(seg) => {
                 let s = seg.to_string_lossy();
@@ -84,7 +108,21 @@ pub fn is_safe_user_dir(path: &Path) -> bool {
                 if lower == "appdata" {
                     return false;
                 }
-                if normal_index == 0 && blocked_top_dirs.contains(&lower.as_str()) {
+                if normal_index == 0 {
+                    if blocked_top_dirs.contains(&lower.as_str()) {
+                        return false;
+                    }
+                    if (cfg!(unix) || !has_windows_prefix)
+                        && blocked_unix_android_top_dirs.contains(&lower.as_str())
+                    {
+                        return false;
+                    }
+                    first_normal_lower = Some(lower);
+                } else if normal_index == 1
+                    && (cfg!(unix) || !has_windows_prefix)
+                    && first_normal_lower.as_deref() == Some("mnt")
+                    && lower == "vendor"
+                {
                     return false;
                 }
                 normal_index += 1;
@@ -94,6 +132,24 @@ pub fn is_safe_user_dir(path: &Path) -> bool {
     }
 
     normal_index > 0
+}
+
+fn push_registered_root(canonical: PathBuf, is_internal: bool) {
+    if let Ok(mut roots) = allowed_roots().write() {
+        if let Some(existing) = roots.iter_mut().find(|r| r.path == canonical) {
+            if !is_internal {
+                existing.is_internal = false;
+            }
+            return;
+        }
+        if !is_internal && roots.iter().any(|r| !r.is_internal && canonical.starts_with(&r.path)) {
+            return;
+        }
+        roots.push(RegisteredRoot {
+            path: canonical,
+            is_internal,
+        });
+    }
 }
 
 pub fn register_existing_root(dir: &Path) -> Result<PathBuf, String> {
@@ -106,11 +162,7 @@ pub fn register_existing_root(dir: &Path) -> Result<PathBuf, String> {
         return Err("Directorio no permitido por política de seguridad.".to_string());
     }
 
-    if let Ok(mut roots) = allowed_roots().write() {
-        if !roots.iter().any(|r| canonical.starts_with(r)) {
-            roots.push(canonical.clone());
-        }
-    }
+    push_registered_root(canonical.clone(), false);
     Ok(canonical)
 }
 
@@ -123,24 +175,77 @@ pub fn ensure_and_register_root(dir: &Path) -> Result<PathBuf, String> {
     register_existing_root(dir)
 }
 
+/// Registers an app-owned user media directory (such as Android's `private_dir`) that may live
+/// beneath an OS-managed app data path while still disallowing traversal and hidden segments.
+pub fn register_app_media_root(dir: &Path) -> Result<PathBuf, String> {
+    if dir.to_string_lossy().trim().is_empty() {
+        return Err("Directorio no permitido por política de seguridad.".to_string());
+    }
+    for comp in dir.components() {
+        match comp {
+            Component::ParentDir => {
+                return Err("Directorio no permitido por política de seguridad.".to_string());
+            }
+            Component::Normal(seg) if seg.to_string_lossy().starts_with('.') => {
+                return Err("Directorio no permitido por política de seguridad.".to_string());
+            }
+            _ => {}
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err("Directorio no permitido por política de seguridad.".to_string());
+        }
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("No se pudo crear el directorio multimedia: {e}"))?;
+    let canonical = std::fs::canonicalize(dir)
+        .map_err(|e| format!("No se pudo resolver el directorio multimedia: {e}"))?;
+    if !canonical.is_dir() {
+        return Err("Directorio no permitido por política de seguridad.".to_string());
+    }
+    push_registered_root(canonical.clone(), false);
+    Ok(canonical)
+}
+
 /// Registers an application-owned internal cache directory (e.g. thumbnail cache under AppData).
 pub fn register_trusted_internal_root(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("No se pudo crear el directorio de caché interno: {e}"))?;
     let canonical = std::fs::canonicalize(dir)
         .map_err(|e| format!("No se pudo resolver el directorio de caché interno: {e}"))?;
-    if let Ok(mut roots) = allowed_roots().write() {
-        if !roots.iter().any(|r| canonical.starts_with(r)) {
-            roots.push(canonical.clone());
-        }
-    }
+    push_registered_root(canonical.clone(), true);
     Ok(canonical)
 }
 
 pub fn canonicalize_within_allowed_roots(file_path: &Path) -> Option<PathBuf> {
     let canonical = std::fs::canonicalize(file_path).ok()?;
     let roots = allowed_roots().read().ok()?;
-    if roots.iter().any(|root| canonical.starts_with(root)) {
+    if roots.iter().any(|root| canonical.starts_with(&root.path)) {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+/// Canonicalizes `dir_path` and ensures it is a strict subdirectory (`canonical != root`)
+/// of a registered user (non-internal) media root, and not itself any registered root.
+pub fn canonicalize_deletable_subdir(dir_path: &Path) -> Option<PathBuf> {
+    if std::fs::symlink_metadata(dir_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(dir_path).ok()?;
+    let roots = allowed_roots().read().ok()?;
+    if roots.iter().any(|root| canonical == root.path) {
+        return None;
+    }
+    if roots
+        .iter()
+        .any(|root| !root.is_internal && canonical != root.path && canonical.starts_with(&root.path))
+    {
         Some(canonical)
     } else {
         None
@@ -222,6 +327,9 @@ fn extract_file_path(uri: &tauri::http::Uri) -> Option<PathBuf> {
 }
 
 pub fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
     let spec = range_header.strip_prefix("bytes=")?;
     let (start_str, end_str) = spec.split_once('-')?;
 
@@ -235,17 +343,17 @@ pub fn parse_range(range_header: &str, total: u64) -> Option<(u64, u64)> {
     }
 
     let start: u64 = start_str.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let max_end = start.saturating_add(MAX_CHUNK_SIZE - 1).min(total - 1);
     let end: u64 = if end_str.is_empty() {
-        (start + MAX_CHUNK_SIZE - 1).min(total.saturating_sub(1))
+        max_end
     } else {
-        end_str
-            .parse::<u64>()
-            .ok()?
-            .min(total.saturating_sub(1))
-            .min(start + MAX_CHUNK_SIZE - 1)
+        end_str.parse::<u64>().ok()?.min(max_end)
     };
 
-    if start >= total || start > end {
+    if start > end {
         return None;
     }
     Some((start, end))
@@ -300,10 +408,12 @@ pub fn handle_request<R: tauri::Runtime>(
             .unwrap_or_default();
     };
 
-    if !is_allowed_media_ext(&raw_file_path) {
-        return cors_builder(StatusCode::FORBIDDEN, allowed_origin)
-            .body(b"Forbidden file type".to_vec())
-            .unwrap_or_default();
+    if let Ok(sym_meta) = std::fs::symlink_metadata(&raw_file_path) {
+        if sym_meta.file_type().is_symlink() {
+            return cors_builder(StatusCode::FORBIDDEN, allowed_origin)
+                .body(b"Symlinks are not allowed".to_vec())
+                .unwrap_or_default();
+        }
     }
 
     let Some(file_path) = canonicalize_within_allowed_roots(&raw_file_path) else {
@@ -311,6 +421,12 @@ pub fn handle_request<R: tauri::Runtime>(
             .body(b"Path outside allowed media directories".to_vec())
             .unwrap_or_default();
     };
+
+    if !is_allowed_media_ext(&file_path) {
+        return cors_builder(StatusCode::FORBIDDEN, allowed_origin)
+            .body(b"Forbidden file type".to_vec())
+            .unwrap_or_default();
+    }
 
     let Ok(mut file) = File::open(&file_path) else {
         return cors_builder(StatusCode::NOT_FOUND, allowed_origin)
@@ -418,23 +534,42 @@ fn move_single_file(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// Moves a media file (and matching `.lrc` / thumbnail sidecars) into `dest_dir`, avoiding overwrites.
 pub fn move_media_file_to_dir(src_file: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
-    if !src_file.is_file() {
+    let src_sym = std::fs::symlink_metadata(src_file)
+        .map_err(|_| "El archivo no existe.".to_string())?;
+    if src_sym.file_type().is_symlink() {
+        return Err("No se permite mover enlaces simbólicos.".to_string());
+    }
+    let dest_sym = std::fs::symlink_metadata(dest_dir)
+        .map_err(|_| "La carpeta de destino no existe.".to_string())?;
+    if dest_sym.file_type().is_symlink() {
+        return Err("La carpeta de destino no puede ser un enlace simbólico.".to_string());
+    }
+
+    let canonical_src = std::fs::canonicalize(src_file)
+        .map_err(|_| "El archivo no existe.".to_string())?;
+    let canonical_dest = std::fs::canonicalize(dest_dir)
+        .map_err(|_| "La carpeta de destino no existe.".to_string())?;
+
+    if !canonical_src.is_file() {
         return Err("El archivo no existe.".to_string());
     }
-    if !dest_dir.is_dir() {
+    if !canonical_dest.is_dir() {
         return Err("La carpeta de destino no existe.".to_string());
     }
-    if src_file.parent() == Some(dest_dir) {
+    if !is_playable_media_ext(&canonical_src) {
+        return Err("Tipo de archivo no permitido.".to_string());
+    }
+    if canonical_src.parent() == Some(canonical_dest.as_path()) {
         return Ok(src_file.to_path_buf());
     }
-    let file_name = src_file
+    let file_name = canonical_src
         .file_name()
         .ok_or_else(|| "Nombre de archivo inválido.".to_string())?;
-    let stem = src_file
+    let stem = canonical_src
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("media");
-    let ext = src_file
+    let ext = canonical_src
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("");
@@ -455,7 +590,10 @@ pub fn move_media_file_to_dir(src_file: &Path, dest_dir: &Path) -> Result<PathBu
 
     for sidecar_ext in ["lrc", "jpg", "jpeg", "png", "webp"] {
         let sidecar_src = src_file.with_extension(sidecar_ext);
-        if sidecar_src.is_file() {
+        let is_safe_sidecar = std::fs::symlink_metadata(&sidecar_src)
+            .map(|m| m.is_file() && !m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_safe_sidecar {
             let sidecar_dst = dest_file.with_extension(sidecar_ext);
             let _ = move_single_file(&sidecar_src, &sidecar_dst);
         }
@@ -515,6 +653,88 @@ mod tests {
         assert!(!src.exists());
         assert!(!src_lrc.exists());
         assert!(existing.is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn safe_user_dir_rejects_android_and_unix_system_dirs() {
+        assert!(!is_safe_user_dir(Path::new("/data/user/0/com.downplay.mobile/files/cookies")));
+        assert!(!is_safe_user_dir(Path::new("/data")));
+        assert!(!is_safe_user_dir(Path::new("/system/bin")));
+        assert!(!is_safe_user_dir(Path::new("/vendor/lib")));
+        assert!(!is_safe_user_dir(Path::new("/apex/com.android.art")));
+        assert!(!is_safe_user_dir(Path::new("/product/app")));
+        assert!(!is_safe_user_dir(Path::new("/odm/etc")));
+        assert!(!is_safe_user_dir(Path::new("/mnt/vendor/persist")));
+        assert!(is_safe_user_dir(Path::new("/storage/emulated/0/Music/Down-Play")));
+        assert!(is_safe_user_dir(Path::new("/sdcard/Movies/Down-Play")));
+    }
+
+    #[test]
+    fn parse_range_handles_zero_total_and_u64_max_without_overflow() {
+        assert_eq!(parse_range("bytes=-10", 0), None);
+        assert_eq!(parse_range("bytes=0-10", 0), None);
+        assert_eq!(parse_range("bytes=0-", 0), None);
+
+        let max_start = format!("bytes={}-", u64::MAX);
+        assert_eq!(parse_range(&max_start, 1024), None);
+        assert_eq!(parse_range(&max_start, u64::MAX), None);
+
+        let near_max = format!("bytes={}-", u64::MAX - 10);
+        assert_eq!(parse_range(&near_max, u64::MAX), Some((u64::MAX - 10, u64::MAX - 1)));
+
+        assert_eq!(parse_range("bytes=0-9", 100), Some((0, 9)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+    }
+
+    #[test]
+    fn move_media_file_to_dir_rejects_non_media_and_symlinks() {
+        let base = std::env::temp_dir().join(format!("downplay_move_sec_test_{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let non_media = dir_a.join("secret.txt");
+        std::fs::write(&non_media, b"secret").unwrap();
+        assert!(move_media_file_to_dir(&non_media, &dir_b).is_err());
+
+        let link_path = dir_a.join("fake.mp3");
+        #[cfg(unix)]
+        let link_created = std::os::unix::fs::symlink(&non_media, &link_path).is_ok();
+        #[cfg(windows)]
+        let link_created = std::os::windows::fs::symlink_file(&non_media, &link_path).is_ok();
+
+        if link_created {
+            assert!(move_media_file_to_dir(&link_path, &dir_b).is_err());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn canonicalize_deletable_subdir_protects_roots_and_internal_dirs() {
+        let base = std::env::temp_dir().join(format!("downplay_del_root_test_{}", std::process::id()));
+        let user_root = base.join("user_root");
+        let child_dir = user_root.join("playlist_sub");
+        let internal_root = base.join("internal_cache");
+        let internal_sub = internal_root.join("sub");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&child_dir).unwrap();
+        std::fs::create_dir_all(&internal_sub).unwrap();
+
+        let reg_user = register_app_media_root(&user_root).expect("register user root");
+        let _reg_internal = register_trusted_internal_root(&internal_root).expect("register internal root");
+
+        // Deleting a root itself or anything under an internal root must fail.
+        assert!(canonicalize_deletable_subdir(&reg_user).is_none());
+        assert!(canonicalize_deletable_subdir(&internal_root).is_none());
+        assert!(canonicalize_deletable_subdir(&internal_sub).is_none());
+
+        // Deleting a strict subdirectory under a user root succeeds.
+        assert!(canonicalize_deletable_subdir(&child_dir).is_some());
 
         let _ = std::fs::remove_dir_all(&base);
     }

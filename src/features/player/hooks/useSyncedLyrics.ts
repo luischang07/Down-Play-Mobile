@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { parseLrc, findActiveLrcIndex, LrcLine } from '../domain/lrcParser';
 import { clampLyricsOffset, loadLyricsOffset, saveLyricsOffset } from '../../../infrastructure/storage/lyricsOffset';
+import { isSafeLocalSidecarUrl } from '../../../shared/lib/safeUrl';
 
 export interface SyncedLyricsState {
   lines: LrcLine[];
@@ -113,15 +114,15 @@ export function useSyncedLyrics({
           const resolved = dur && Number.isFinite(dur) && dur > 0 ? dur : taskDuration;
           const fetched = await PlatformService.fetchLyricsForFile(filePath, title, task?.channel, resolved);
           if (fetched) {
-            if (/^https?:\/\/|^local-media:\/\/|^\//i.test(fetched.trim())) {
-              lrcUrl = fetched;
-            } else {
+            if (isSafeLocalSidecarUrl(fetched)) {
+              lrcUrl = fetched.trim();
+            } else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(fetched.trim())) {
               rawLrc = fetched;
             }
           }
         }
         if (cancelled) return;
-        if (!rawLrc && lrcUrl) {
+        if (!rawLrc && lrcUrl && isSafeLocalSidecarUrl(lrcUrl)) {
           const res = await fetch(lrcUrl);
           if (cancelled) return;
           if (res.ok) {

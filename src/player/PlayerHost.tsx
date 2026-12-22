@@ -16,6 +16,7 @@ import {
 import { PlayerSheet } from './PlayerSheet';
 import { VideoSlotRect } from './FloatingCorner';
 import { MiniPlayerStrip } from './MiniPlayerStrip';
+import { isSafeLocalSidecarUrl, isSafeMediaImageUrl } from '../shared/lib/safeUrl';
 
 interface PlayerHostProps {
   task: DownloadTask | null;
@@ -362,7 +363,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
       return;
     }
     const found = subtitles.find((s) => s.lang === activeSubLang);
-    if (!found) {
+    if (!found || !isSafeLocalSidecarUrl(found.url)) {
       setActiveCues([]);
       return;
     }
@@ -688,7 +689,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         createPortal(
           <div className="fixed inset-0 z-[88] bg-black flex items-center justify-center overflow-hidden">
             {isAudio &&
-              (task.thumbnail ? (
+              (task.thumbnail && isSafeMediaImageUrl(task.thumbnail) ? (
                 <img
                   src={task.thumbnail}
                   alt={task.title}

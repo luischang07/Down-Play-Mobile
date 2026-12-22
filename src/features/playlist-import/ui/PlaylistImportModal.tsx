@@ -57,6 +57,32 @@ interface PlaylistImportModalProps {
 }
 
 const CLOSED_RESET_TTL_MS = 5 * 60 * 1000;
+const MAX_PLAYLIST_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const FILE_TOO_LARGE_COPY: Record<string, string> = {
+  es: 'El archivo es demasiado grande (máximo 5 MB).',
+  en: 'File is too large (maximum 5 MB).',
+  pt: 'O arquivo é muito grande (máximo 5 MB).',
+  fr: 'Le fichier est trop volumineux (maximum 5 Mo).',
+  ja: 'ファイルが大きすぎます（最大 5 MB）。',
+  ko: '파일이 너무 큽니다 (최대 5MB).',
+  zh: '文件过大（最大 5 MB）。',
+  hi: 'फ़ाइल बहुत बड़ी है (अधिकतम 5 MB)।',
+  ar: 'الملف كبير جداً (الحد الأقصى 5 ميجابايت).',
+};
+
+function classifyInvalidPlaylistUrl(clean: string): string {
+  if (!clean) return 'ERR_IMPORT_URL_EMPTY';
+  if (/^http:\/\//i.test(clean)) return 'ERR_IMPORT_URL_HTTPS_ONLY';
+  if (!/^https:\/\//i.test(clean)) return 'ERR_IMPORT_URL_INVALID';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.username || parsed.password) return 'ERR_IMPORT_URL_CREDENTIALS';
+    return 'ERR_IMPORT_UNSUPPORTED_SOURCE';
+  } catch {
+    return 'ERR_IMPORT_URL_INVALID';
+  }
+}
 
 interface PersistedImportDraft {
   inputTab: 'url' | 'text';
@@ -332,7 +358,14 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const handleLoadUrl = useCallback(
     async (targetUrl: string) => {
       const clean = targetUrl.trim();
-      if (!clean) return;
+      if (!clean) {
+        setSourceError('ERR_IMPORT_URL_EMPTY');
+        return;
+      }
+      if (!detectExternalPlaylistSource(clean)) {
+        setSourceError(classifyInvalidPlaylistUrl(clean));
+        return;
+      }
       if (inFlightUrlRef.current === clean) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setSourceError('ERR_NO_INTERNET');
@@ -796,6 +829,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                       const file = e.target.files?.[0];
                       e.target.value = '';
                       if (!file) return;
+                      if (file.size > MAX_PLAYLIST_FILE_BYTES) {
+                        setSourceError(FILE_TOO_LARGE_COPY[language] || FILE_TOO_LARGE_COPY.en);
+                        return;
+                      }
                       const txt = await file.text();
                       setTextInput(txt);
                       setFileNameHint(file.name);
@@ -871,7 +908,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                             key={prov}
                             type="button"
                             onClick={() => {
-                              PlatformService.openLoginBrowser(prov, urlInput)
+                              const cleanUrl = urlInput.trim();
+                              const loginTarget =
+                                detectExternalPlaylistSource(cleanUrl) === prov ? cleanUrl : '';
+                              PlatformService.openLoginBrowser(prov, loginTarget)
                                 .then((res) => {
                                   if (res.success && res.scrapedJson) {
                                     try {
@@ -886,7 +926,9 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                                       // fall back to handleLoadUrl
                                     }
                                   }
-                                  if (res.success) handleLoadUrl(urlInput);
+                                  if (res.success && detectExternalPlaylistSource(cleanUrl)) {
+                                    handleLoadUrl(cleanUrl);
+                                  }
                                 })
                                 .catch(() => {});
                             }}

@@ -15,6 +15,10 @@ import { getAdjacentTask } from '../features/player/domain/playerNavigation';
 import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists';
 import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
+import {
+  sanitizePersistedDownloadTask,
+  sanitizePersistedSettings,
+} from '../shared/lib/storageSanitizers';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
 import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
@@ -69,16 +73,21 @@ function loadMinimizedPlayerSession(): PlaybackSessionState | null {
     const raw = localStorage.getItem(MINIMIZED_PLAYER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed?.task || typeof parsed.task.filePath !== 'string' || !parsed.task.filePath) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null;
     }
-    const playlist =
-      Array.isArray(parsed.playlist) && parsed.playlist.length > 0
-        ? parsed.playlist
-        : [parsed.task];
+    const task = sanitizePersistedDownloadTask(parsed.task, { requireFilePath: true });
+    if (!task) return null;
+
+    const rawPlaylist = Array.isArray(parsed.playlist) ? parsed.playlist.slice(0, 100) : [];
+    const sanitizedPlaylist = rawPlaylist
+      .map((item: unknown) => sanitizePersistedDownloadTask(item, { requireFilePath: true }))
+      .filter((item: DownloadTask | null): item is DownloadTask => item !== null);
+    const playlist = sanitizedPlaylist.length > 0 ? sanitizedPlaylist : [task];
+
     return {
-      task: parsed.task as DownloadTask,
-      playlist: playlist as DownloadTask[],
+      task,
+      playlist,
       viewMode: 'mini',
       streamNonce: Date.now(),
       autoPlay: false,
@@ -96,8 +105,9 @@ function loadPersistedQueue(): DownloadTask[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .slice(0, MAX_PERSISTED_QUEUE_TASKS)
-      .filter((item: DownloadTask) => item.status !== 'completed')
-      .map((item: DownloadTask) =>
+      .map((item: unknown) => sanitizePersistedDownloadTask(item, { requireMediaUrl: true }))
+      .filter((item): item is DownloadTask => item !== null && item.status !== 'completed')
+      .map((item) =>
         item.status === 'downloading'
           ? { ...item, status: 'pending', progress: 0, speed: undefined, eta: undefined, stage: undefined }
           : item
@@ -111,7 +121,17 @@ function loadRecentUrls(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_URLS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((u): u is string => typeof u === 'string').slice(0, 8) : [];
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string') continue;
+      const check = validateMediaUrl(item);
+      if (check.valid) {
+        result.push(check.url);
+        if (result.length >= 8) break;
+      }
+    }
+    return result;
   } catch {
     return [];
   }
@@ -192,16 +212,7 @@ export const MobileApp: React.FC = () => {
       const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        const rawConc = Number(parsed?.maxConcurrentDownloads);
-        const normalizedConc =
-          Number.isFinite(rawConc) && rawConc > 0 ? Math.min(15, Math.round(rawConc)) : rawConc === 0 ? 15 : 5;
-        return {
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          maxConcurrentDownloads: normalizedConc,
-          theme: normalizeThemeMode(parsed?.theme),
-          language: normalizeLanguage(parsed?.language),
-        };
+        return sanitizePersistedSettings(parsed, DEFAULT_SETTINGS);
       }
     } catch {
       // ignore

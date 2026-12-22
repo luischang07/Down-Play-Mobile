@@ -38,6 +38,9 @@ import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Background Media3 [MediaSessionService] synced with the WebView media player.
@@ -61,6 +64,20 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_IS_PLAYING = "isPlaying"
         const val EXTRA_HAS_PREVIOUS = "hasPrevious"
         const val EXTRA_HAS_NEXT = "hasNext"
+
+        internal const val EXTRA_INTERNAL_TOKEN = "com.downplay.EXTRA_INTERNAL_TOKEN"
+
+        internal val INTERNAL_TOKEN: String = ByteArray(32)
+            .also { SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+
+        internal fun isAuthorizedInternalIntent(intent: Intent?): Boolean {
+            val provided = intent?.getStringExtra(EXTRA_INTERNAL_TOKEN) ?: return false
+            return MessageDigest.isEqual(
+                provided.toByteArray(Charsets.UTF_8),
+                INTERNAL_TOKEN.toByteArray(Charsets.UTF_8)
+            )
+        }
 
         @Volatile
         var actionCallback: ((String, Long?) -> Unit)? = null
@@ -141,6 +158,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_STOP_SERVICE,
+            ACTION_NOTIFICATION_DISMISSED,
+            ACTION_MEDIA_CMD,
+            ACTION_UPDATE_STATE -> {
+                if (!isAuthorizedInternalIntent(intent)) {
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        when (intent?.action) {
             ACTION_STOP_SERVICE -> {
                 mainHandler.removeCallbacks(repostNotificationRunnable)
                 isActivelyPlaying = false
@@ -190,7 +217,10 @@ class PlaybackService : MediaSessionService() {
                 forwardingPlayer.applySnapshot(
                     title = title,
                     artist = artist,
-                    artworkUri = artworkUrl?.takeIf { it.isNotBlank() && !isLocalMediaUrl(it) }?.let { Uri.parse(it) },
+                    artworkUri = artworkUrl
+                        ?.trim()
+                        ?.takeIf { it.isNotBlank() && !isLocalMediaUrl(it) && it.startsWith("https://", ignoreCase = true) }
+                        ?.let { Uri.parse(it) },
                     artworkData = if (artworkUrl?.trim() == cachedArtworkUrl) cachedArtworkBytes else null,
                     durationMs = durationMs,
                     positionMs = positionMs,
@@ -258,6 +288,25 @@ class PlaybackService : MediaSessionService() {
         return BitmapFactory.decodeFile(file.absolutePath, opts)
     }
 
+    private fun isAllowedLocalArtworkFile(file: File): Boolean {
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        if (!canonical.isFile) return false
+        val ytdlpPluginsDir = runCatching { File(cacheDir, "ytdlp-plugins").canonicalFile }.getOrNull()
+        if (ytdlpPluginsDir != null && MediaStoreBridge.isWithinDirectory(canonical, ytdlpPluginsDir)) {
+            return false
+        }
+        val allowedRoots = listOfNotNull(
+            cacheDir,
+            getExternalFilesDir(null),
+            MediaStoreBridge.privateMediaDir(this),
+            MediaStoreBridge.publicMusicDir(),
+            MediaStoreBridge.publicMoviesDir()
+        )
+        return allowedRoots.any { root ->
+            runCatching { MediaStoreBridge.isWithinDirectory(canonical, root) }.getOrDefault(false)
+        }
+    }
+
     private fun maybeLoadArtwork(url: String?) {
         val clean = url?.trim().takeIf { !it.isNullOrEmpty() }
         if (clean == cachedArtworkUrl) return
@@ -271,9 +320,20 @@ class PlaybackService : MediaSessionService() {
             val bmp = runCatching {
                 val localPath = resolveLocalArtworkPath(clean)
                 if (localPath != null) {
-                    decodeScaledBitmap(File(localPath))
+                    val localFile = File(localPath)
+                    if (isAllowedLocalArtworkFile(localFile)) {
+                        decodeScaledBitmap(localFile.canonicalFile)
+                    } else {
+                        null
+                    }
+                } else if (clean.startsWith("https://", ignoreCase = true)) {
+                    val conn = URL(clean).openConnection() as? HttpsURLConnection
+                    conn?.apply {
+                        connectTimeout = 10_000
+                        readTimeout = 10_000
+                    }?.inputStream?.use { BitmapFactory.decodeStream(it) }
                 } else {
-                    URL(clean).openStream().use { BitmapFactory.decodeStream(it) }
+                    null
                 }
             }.getOrNull()
             if (bmp != null && cachedArtworkUrl == clean) {
@@ -298,6 +358,7 @@ class PlaybackService : MediaSessionService() {
     private fun mediaActionIntent(cmd: String, reqCode: Int): PendingIntent {
         val intent = Intent(this, PlaybackService::class.java).apply {
             action = ACTION_MEDIA_CMD
+            putExtra(EXTRA_INTERNAL_TOKEN, INTERNAL_TOKEN)
             putExtra(EXTRA_CMD, cmd)
         }
         return PendingIntent.getService(
@@ -325,6 +386,7 @@ class PlaybackService : MediaSessionService() {
             104,
             Intent(this, PlaybackService::class.java).apply {
                 action = ACTION_NOTIFICATION_DISMISSED
+                putExtra(EXTRA_INTERNAL_TOKEN, INTERNAL_TOKEN)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

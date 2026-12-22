@@ -26,16 +26,25 @@ object ProviderNavigationPolicy {
         "account.apple.com"
     )
 
-    private val YOUTUBE_HOSTS = setOf(
-        "youtube.com",
-        "www.youtube.com",
-        "m.youtube.com",
-        "music.youtube.com",
+    private val GOOGLE_AUTH_HOSTS = setOf(
         "accounts.google.com",
         "accounts.youtube.com",
         "myaccount.google.com",
         "consent.google.com",
         "consent.youtube.com"
+    )
+
+    private val FACEBOOK_AUTH_HOSTS = setOf(
+        "m.facebook.com",
+        "www.facebook.com",
+        "login.facebook.com"
+    )
+
+    private val YOUTUBE_HOSTS = setOf(
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com"
     )
 
     fun classify(provider: String, rawUrl: String): Decision {
@@ -62,23 +71,39 @@ object ProviderNavigationPolicy {
         return if (allowed) Decision.ALLOW else Decision.DENY
     }
 
+    /**
+     * Returns true ONLY for the provider's actual music content hosts where scraper JS
+     * is permitted to run (never OAuth / Google / Facebook / Apple ID / Amazon account hosts).
+     */
+    fun isScraperContentHost(provider: String, url: String): Boolean {
+        val uri = try {
+            URI(url)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return when (provider.lowercase()) {
+            "spotify" -> host == "open.spotify.com"
+            "amazon" -> host.startsWith("music.amazon.") && host.removePrefix("music.amazon.") in AMAZON_TLDS
+            "apple" -> host == "music.apple.com"
+            else -> false
+        }
+    }
+
     private fun isYouTubeOrGoogleAuthHost(host: String): Boolean {
         return host in YOUTUBE_HOSTS ||
-            host.endsWith(".youtube.com") ||
-            host.endsWith(".google.com") ||
-            host.endsWith(".gstatic.com")
+            host in GOOGLE_AUTH_HOSTS ||
+            host.endsWith(".youtube.com")
     }
 
     private fun isSpotifyOrOAuthHost(host: String): Boolean {
         return host == "open.spotify.com" ||
             host == "accounts.spotify.com" ||
             host.endsWith(".spotify.com") ||
-            host == "accounts.google.com" ||
-            host.endsWith(".google.com") ||
+            host in GOOGLE_AUTH_HOSTS ||
             host == "appleid.apple.com" ||
-            host == "www.facebook.com" ||
-            host == "m.facebook.com" ||
-            host.endsWith(".facebook.com")
+            host in FACEBOOK_AUTH_HOSTS
     }
 
     private fun isAmazonOrAuthHost(host: String): Boolean {

@@ -1,4 +1,5 @@
 import type { ResumePlaybackMode } from '../../shared/types';
+import { isForbiddenObjectKey } from '../../shared/lib/safeUrl.ts';
 
 export const PLAYBACK_PROGRESS_KEY = 'downplay_playback_progress';
 export const MEDIA_META_KEY = 'downplay_media_meta';
@@ -39,23 +40,28 @@ export function normalizeMediaKey(filePath: string): string {
 function readJsonMap<T>(storageKey: string): Record<string, T> {
   try {
     const storage = getStorage();
-    if (!storage) return {};
+    if (!storage) return Object.create(null);
     const cached = memoryMapCache.get(storageKey);
     if (cached) return cached as Record<string, T>;
 
     const raw = storage.getItem(storageKey);
+    const map: Record<string, T> = Object.create(null);
     if (!raw) {
-      const empty: Record<string, T> = {};
-      memoryMapCache.set(storageKey, empty);
-      return empty;
+      memoryMapCache.set(storageKey, map);
+      return map;
     }
     const parsed = JSON.parse(raw);
-    const map: Record<string, T> =
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (!isForbiddenObjectKey(k)) {
+          map[k] = v as T;
+        }
+      }
+    }
     memoryMapCache.set(storageKey, map);
     return map;
   } catch {
-    return {};
+    return Object.create(null);
   }
 }
 
@@ -67,20 +73,19 @@ function writeJsonMap<T extends { updatedAt: number }>(
   try {
     const storage = getStorage();
     if (!storage) return;
-    const entries = Object.entries(map);
-    if (entries.length > maxEntries) {
-      entries.sort((a, b) => (a[1]?.updatedAt ?? 0) - (b[1]?.updatedAt ?? 0));
-      const trimmed = entries.slice(entries.length - maxEntries);
-      const nextMap: Record<string, T> = {};
-      for (const [k, v] of trimmed) {
-        nextMap[k] = v;
-      }
-      memoryMapCache.set(storageKey, nextMap);
-      storage.setItem(storageKey, JSON.stringify(nextMap));
-      return;
+    const entries = Object.entries(map).filter(([k]) => !isForbiddenObjectKey(k));
+    const trimmed =
+      entries.length > maxEntries
+        ? entries
+            .sort((a, b) => (a[1]?.updatedAt ?? 0) - (b[1]?.updatedAt ?? 0))
+            .slice(entries.length - maxEntries)
+        : entries;
+    const nextMap: Record<string, T> = Object.create(null);
+    for (const [k, v] of trimmed) {
+      nextMap[k] = v;
     }
-    memoryMapCache.set(storageKey, map);
-    storage.setItem(storageKey, JSON.stringify(map));
+    memoryMapCache.set(storageKey, nextMap);
+    storage.setItem(storageKey, JSON.stringify(nextMap));
   } catch {
     // ignore storage quota errors
   }
@@ -89,6 +94,7 @@ function writeJsonMap<T extends { updatedAt: number }>(
 export function loadPlaybackPosition(filePath?: string): SavedPlaybackEntry | null {
   if (!filePath || !filePath.trim()) return null;
   const key = normalizeMediaKey(filePath);
+  if (isForbiddenObjectKey(key)) return null;
   const map = readJsonMap<SavedPlaybackEntry>(PLAYBACK_PROGRESS_KEY);
   const entry = map[key];
   if (
@@ -105,6 +111,7 @@ export function loadPlaybackPosition(filePath?: string): SavedPlaybackEntry | nu
 export function clearPlaybackPosition(filePath?: string): void {
   if (!filePath || !filePath.trim()) return;
   const key = normalizeMediaKey(filePath);
+  if (isForbiddenObjectKey(key)) return;
   const map = readJsonMap<SavedPlaybackEntry>(PLAYBACK_PROGRESS_KEY);
   if (key in map) {
     delete map[key];
@@ -131,6 +138,7 @@ export function savePlaybackPosition(
   }
 
   const key = normalizeMediaKey(filePath);
+  if (isForbiddenObjectKey(key)) return;
   const map = readJsonMap<SavedPlaybackEntry>(PLAYBACK_PROGRESS_KEY);
   map[key] = {
     currentTime,
@@ -143,6 +151,7 @@ export function savePlaybackPosition(
 export function saveMediaIsMusic(filePath: string | undefined, isMusic: boolean): void {
   if (!filePath || !filePath.trim()) return;
   const key = normalizeMediaKey(filePath);
+  if (isForbiddenObjectKey(key)) return;
   const map = readJsonMap<StoredMediaMetaEntry>(MEDIA_META_KEY);
   map[key] = {
     isMusic,
@@ -158,6 +167,7 @@ export function resolveMediaIsMusic(
   if (format === 'audio') return true;
   if (!filePath || !filePath.trim()) return false;
   const key = normalizeMediaKey(filePath);
+  if (isForbiddenObjectKey(key)) return false;
   const map = readJsonMap<StoredMediaMetaEntry>(MEDIA_META_KEY);
   return map[key]?.isMusic === true;
 }

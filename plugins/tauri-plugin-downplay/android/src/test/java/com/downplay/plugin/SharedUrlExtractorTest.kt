@@ -17,4 +17,19 @@ class SharedUrlExtractorTest {
         )
         assertNull(SharedUrlExtractor.extractFirstUrl("No link here at all"))
     }
+
+    @Test
+    fun enforcesInputAndUrlLengthCaps() {
+        val prefixPadding = "a ".repeat(4200) // 8400 chars > 8192
+        assertNull(
+            SharedUrlExtractor.extractFirstUrl("${prefixPadding}https://youtu.be/afterLimit")
+        )
+
+        val base = "https://example.com/"
+        val exactMaxUrl = base + "x".repeat(SharedUrlExtractor.MAX_URL_CHARS - base.length)
+        assertEquals(exactMaxUrl, SharedUrlExtractor.extractFirstUrl(exactMaxUrl))
+
+        val overMaxUrl = base + "x".repeat(SharedUrlExtractor.MAX_URL_CHARS - base.length + 1)
+        assertNull(SharedUrlExtractor.extractFirstUrl(overMaxUrl))
+    }
 }

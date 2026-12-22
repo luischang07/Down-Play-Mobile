@@ -4,13 +4,6 @@ Default permissions for the Down-Play mobile plugin
 
 #### This default permission set includes the following:
 
-- `allow-ytdlp-exec`
-- `allow-ytdlp-cancel`
-- `allow-ytdlp-update`
-- `allow-ytdlp-version`
-- `allow-ffmpeg-exec`
-- `allow-publish-media`
-- `allow-delete-media`
 - `allow-get-public-dirs`
 - `allow-check-storage-permission`
 - `allow-request-storage-permission`
@@ -21,7 +14,6 @@ Default permissions for the Down-Play mobile plugin
 - `allow-update-playback-state`
 - `allow-stop-playback-service`
 - `allow-share-file`
-- `allow-install-apk`
 - `allow-get-initial-shared-url`
 - `allow-read-clipboard`
 - `allow-get-network-status`
@@ -98,32 +90,6 @@ Denies the clear_login_browser_data command without any pre-configured scope.
 <tr>
 <td>
 
-`downplay:allow-delete-media`
-
-</td>
-<td>
-
-Enables the delete_media command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-delete-media`
-
-</td>
-<td>
-
-Denies the delete_media command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `downplay:allow-enter-pip`
 
 </td>
@@ -169,32 +135,6 @@ Enables the exit_app command without any pre-configured scope.
 <td>
 
 Denies the exit_app command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-ffmpeg-exec`
-
-</td>
-<td>
-
-Enables the ffmpeg_exec command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-ffmpeg-exec`
-
-</td>
-<td>
-
-Denies the ffmpeg_exec command without any pre-configured scope.
 
 </td>
 </tr>
@@ -306,32 +246,6 @@ Denies the get_youtube_cookie_status command without any pre-configured scope.
 <tr>
 <td>
 
-`downplay:allow-install-apk`
-
-</td>
-<td>
-
-Enables the install_apk command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-install-apk`
-
-</td>
-<td>
-
-Denies the install_apk command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
 `downplay:allow-open-folder`
 
 </td>
@@ -403,32 +317,6 @@ Enables the pick_folder command without any pre-configured scope.
 <td>
 
 Denies the pick_folder command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-publish-media`
-
-</td>
-<td>
-
-Enables the publish_media command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-publish-media`
-
-</td>
-<td>
-
-Denies the publish_media command without any pre-configured scope.
 
 </td>
 </tr>
@@ -689,110 +577,6 @@ Enables the update_playback_state command without any pre-configured scope.
 <td>
 
 Denies the update_playback_state command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-ytdlp-cancel`
-
-</td>
-<td>
-
-Enables the ytdlp_cancel command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-ytdlp-cancel`
-
-</td>
-<td>
-
-Denies the ytdlp_cancel command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-ytdlp-exec`
-
-</td>
-<td>
-
-Enables the ytdlp_exec command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-ytdlp-exec`
-
-</td>
-<td>
-
-Denies the ytdlp_exec command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-ytdlp-update`
-
-</td>
-<td>
-
-Enables the ytdlp_update command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-ytdlp-update`
-
-</td>
-<td>
-
-Denies the ytdlp_update command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:allow-ytdlp-version`
-
-</td>
-<td>
-
-Enables the ytdlp_version command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`downplay:deny-ytdlp-version`
-
-</td>
-<td>
-
-Denies the ytdlp_version command without any pre-configured scope.
 
 </td>
 </tr>

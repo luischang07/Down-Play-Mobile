@@ -18,6 +18,14 @@ object YtDlpBridge {
     @Volatile
     private var initialized = false
 
+    private val FORBIDDEN_FLAGS = setOf(
+        "--exec",
+        "--exec-before-download",
+        "--config-locations",
+        "--config-location",
+        "--plugin-dirs"
+    )
+
     suspend fun ensureInitialized(context: Context) {
         if (initialized) return
         initMutex.withLock {
@@ -59,6 +67,26 @@ object YtDlpBridge {
         }
     }
 
+    /**
+     * Validates caller-supplied yt-dlp arguments, rejecting dangerous flags and
+     * flag-like URLs (starting with `-`).
+     */
+    fun validateArgs(args: List<String>): SplitArgs {
+        val split = splitOptionsAndUrls(args)
+        for (opt in split.options) {
+            val flagName = opt.trim().substringBefore('=').lowercase()
+            if (flagName in FORBIDDEN_FLAGS) {
+                throw IllegalArgumentException("Forbidden yt-dlp option: $flagName")
+            }
+        }
+        for (url in split.urls) {
+            if (url.trimStart().startsWith("-")) {
+                throw IllegalArgumentException("Invalid yt-dlp URL starting with '-': $url")
+            }
+        }
+        return split
+    }
+
     private fun activeNetworkHasIpv4(context: Context): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -80,8 +108,8 @@ object YtDlpBridge {
         args: List<String>,
         onLine: ((String) -> Unit)? = null
     ): ExecOutcome {
+        val split = validateArgs(args)
         ensureInitialized(context)
-        val split = splitOptionsAndUrls(args)
         val req = YoutubeDLRequest(split.urls)
         // Enable persistent yt-dlp cache so youtubedl-android does not force --no-cache-dir
         val cacheDir = File(context.applicationContext.cacheDir, "ytdlp-cache").apply { mkdirs() }

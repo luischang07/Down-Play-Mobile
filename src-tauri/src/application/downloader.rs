@@ -1074,6 +1074,38 @@ pub fn append_js_runtime_args(args: &mut Vec<String>) {
     }
 }
 
+pub fn is_valid_android_cookies_path(canonical: &Path) -> bool {
+    let file_ok = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "youtube_cookies.txt");
+    if !file_ok {
+        return false;
+    }
+    let Some(cookies_dir) = canonical.parent() else {
+        return false;
+    };
+    let dir_ok = cookies_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "cookies");
+    if !dir_ok {
+        return false;
+    }
+    let Some(files_dir) = cookies_dir.parent() else {
+        return false;
+    };
+    let files_ok = files_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "files");
+    if !files_ok {
+        return false;
+    }
+    let raw = canonical.to_string_lossy();
+    raw.starts_with("/data/user/") || raw.starts_with("/data/data/")
+}
+
 /// Validates a Netscape `cookies.txt` file path for `--cookies`.
 pub fn validate_cookies_file(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -1084,15 +1116,34 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
         return None;
     }
     let path = Path::new(trimmed);
+    if std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return None;
+    }
     let is_txt = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("txt"))
         .unwrap_or(false);
-    if is_txt && path.is_file() {
+    if !is_txt || !path.is_file() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(path).ok()?;
+    #[cfg(target_os = "android")]
+    {
+        if !is_valid_android_cookies_path(&canonical) {
+            return None;
+        }
+        return Some(canonical.to_string_lossy().to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if !canonical.is_file() {
+            return None;
+        }
         Some(trimmed.to_string())
-    } else {
-        None
     }
 }
 
@@ -1705,12 +1756,38 @@ pub fn parse_innertube_player_json(raw: &serde_json::Value) -> Option<VideoMetad
     })
 }
 
+fn youtube_fast_info_client() -> Option<&'static reqwest::Client> {
+    static YT_FAST_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    YT_FAST_CLIENT
+        .get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 3 {
+                    return attempt.error("Too many redirects");
+                }
+                let url = attempt.url();
+                let valid = url.scheme() == "https"
+                    && matches!(
+                        url.host_str(),
+                        Some("www.youtube.com" | "m.youtube.com" | "youtube.com")
+                    );
+                if valid {
+                    attempt.follow()
+                } else {
+                    attempt.error("Redirect blocked outside YouTube allowlist")
+                }
+            });
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(8))
+                .redirect(policy)
+                .user_agent("com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
 async fn fetch_youtube_info_fast(video_id: &str) -> Option<VideoMetadata> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
-        .build()
-        .ok()?;
+    let client = youtube_fast_info_client()?;
     let payload = serde_json::json!({
         "videoId": video_id,
         "context": {
@@ -1737,7 +1814,12 @@ async fn fetch_youtube_info_fast(video_id: &str) -> Option<VideoMetadata> {
     if !resp.status().is_success() {
         return None;
     }
-    let raw: serde_json::Value = resp.json().await.ok()?;
+    let raw: serde_json::Value = crate::infrastructure::http::read_json_capped(
+        resp,
+        crate::infrastructure::http::MAX_HTML_PAGE_BYTES,
+    )
+    .await
+    .ok()?;
     parse_innertube_player_json(&raw)
 }
 
@@ -2293,6 +2375,98 @@ async fn resolve_unique_output_template(
     template.to_string()
 }
 
+/// Produces a filesystem-safe tag for temporary capture files, falling back to a unique
+/// hashed sequence if `task_id` is empty or contains only punctuation.
+pub fn make_safe_task_tag(task_id: &str) -> String {
+    static FALLBACK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let cleaned: String = task_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(48)
+        .collect();
+    if !cleaned.is_empty() {
+        return cleaned;
+    }
+    let seq = FALLBACK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut hasher = DefaultHasher::new();
+    task_id.hash(&mut hasher);
+    nanos.hash(&mut hasher);
+    seq.hash(&mut hasher);
+    format!("task_{:016x}_{}", hasher.finish(), seq)
+}
+
+fn validate_and_register_download_output_dir(app: &AppHandle, dir: &Path) -> Result<PathBuf, String> {
+    use tauri_plugin_downplay::DownPlayExt;
+
+    if dir.to_string_lossy().trim().is_empty() {
+        return Err("Directorio de destino inválido.".to_string());
+    }
+    for comp in dir.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                return Err("Directorio de destino no permitido por política de seguridad.".to_string());
+            }
+            std::path::Component::Normal(seg) if seg.to_string_lossy().starts_with('.') => {
+                return Err("Directorio de destino no permitido por política de seguridad.".to_string());
+            }
+            _ => {}
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err("Directorio de destino no puede ser un enlace simbólico.".to_string());
+        }
+    }
+
+    let pub_dirs = app.downplay().get_public_dirs().ok();
+    if let Some(ref pd) = pub_dirs {
+        if !pd.private_dir.is_empty() {
+            let priv_path = Path::new(&pd.private_dir);
+            let matches_private = dir.starts_with(priv_path)
+                || std::fs::canonicalize(dir)
+                    .ok()
+                    .zip(std::fs::canonicalize(priv_path).ok())
+                    .is_some_and(|(d, p)| d.starts_with(p));
+            if matches_private {
+                return crate::media_protocol::register_app_media_root(dir);
+            }
+        }
+    }
+
+    for internal_dir in [
+        app.path().app_data_dir().ok(),
+        app.path().app_local_data_dir().ok(),
+        app.path().app_cache_dir().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if dir.starts_with(&internal_dir) {
+            return Err("Directorio privado de la aplicación no permitido.".to_string());
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let in_allowed_storage = dir.starts_with(Path::new("/storage/emulated/0"))
+            || dir.starts_with(Path::new("/sdcard"))
+            || tauri_plugin_downplay::is_picked_folder(dir)
+            || pub_dirs.as_ref().is_some_and(|pd| {
+                (!pd.music_dir.is_empty() && dir.starts_with(Path::new(&pd.music_dir)))
+                    || (!pd.movies_dir.is_empty() && dir.starts_with(Path::new(&pd.movies_dir)))
+            });
+        if !in_allowed_storage {
+            return Err("Directorio de destino fuera de ubicaciones permitidas.".to_string());
+        }
+    }
+
+    crate::media_protocol::ensure_and_register_root(dir)
+}
+
 /// Spawns `yt-dlp` in the background and streams progress/completion/error events to the frontend.
 pub fn start_download(app: AppHandle, options: DownloadOptions) {
     if let Ok(mut paused) = paused_tasks().lock() {
@@ -2319,25 +2493,39 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let read_guard = yt_dlp_lock().clone().read_owned().await;
         let engine = engine::for_app(&app);
         let public_storage = options.public_storage.unwrap_or(true);
+        let use_staging = public_storage || options.output_dir.trim().is_empty();
 
-        let raw_output_dir = if public_storage || options.output_dir.trim().is_empty() {
-            app.path()
-                .app_cache_dir()
-                .map(|p| {
-                    let mut d = p.join("staging");
-                    if let Some(ref sub) = options.subdir {
-                        if let Some(clean_sub) = sanitize_filename(sub) {
-                            d = d.join(clean_sub);
-                        }
-                    }
-                    d.to_string_lossy().to_string()
-                })
-                .unwrap_or_else(|_| ".".to_string())
+        let raw_output_dir = if use_staging {
+            let cache_dir = match app.path().app_cache_dir() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = app.emit(
+                        "download-error",
+                        DownloadErrorPayload {
+                            task_id: options.task_id,
+                            error: format!("No se pudo resolver el directorio temporal: {e}"),
+                        },
+                    );
+                    return;
+                }
+            };
+            let mut d = cache_dir.join("staging");
+            if let Some(ref sub) = options.subdir {
+                if let Some(clean_sub) = sanitize_filename(sub) {
+                    d = d.join(clean_sub);
+                }
+            }
+            d.to_string_lossy().to_string()
         } else {
             options.output_dir.clone()
         };
 
-        if let Err(err) = crate::media_protocol::register_trusted_internal_root(Path::new(&raw_output_dir)) {
+        let register_res = if use_staging {
+            crate::media_protocol::register_trusted_internal_root(Path::new(&raw_output_dir))
+        } else {
+            validate_and_register_download_output_dir(&app, Path::new(&raw_output_dir))
+        };
+        if let Err(err) = register_res {
             let _ = app.emit(
                 "download-error",
                 DownloadErrorPayload {
@@ -2418,12 +2606,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             .await
         };
 
-        let safe_task_tag: String = options
-            .task_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .take(48)
-            .collect();
+        let safe_task_tag = make_safe_task_tag(&options.task_id);
         let capture_dir = app
             .path()
             .app_cache_dir()
@@ -2489,7 +2672,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         ]);
 
         if options.split_chapters.unwrap_or(false) {
-            let chapter_tpl = Path::new(&output_dir)
+            let chapter_tpl = Path::new(&escaped_dir)
                 .join("%(section_number)02d - %(section_title)s.%(ext)s")
                 .to_string_lossy()
                 .to_string();
@@ -2607,7 +2790,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
         let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         let cookies_file_for_lyrics = valid_cookies_file.clone();
-        let subdir_for_publish = options.subdir.clone();
+        let subdir_for_publish = options.subdir.as_deref().and_then(sanitize_filename);
         args.push(clean_url);
 
         let app_clone = app.clone();
@@ -3630,5 +3813,38 @@ mod tests {
         assert_eq!(meta.available_subtitles, Some(vec!["en".to_string(), "es-orig".to_string()]));
         assert_eq!(meta.chapters.as_ref().map(|c| c.len()), Some(2));
         assert_eq!(meta.upload_date.as_deref(), Some("2024-05-01"));
+    }
+
+    #[test]
+    fn make_safe_task_tag_falls_back_to_unique_non_empty_tag() {
+        assert_eq!(make_safe_task_tag("task_123-abc"), "task_123-abc");
+        let empty_a = make_safe_task_tag("");
+        let empty_b = make_safe_task_tag("");
+        let punct = make_safe_task_tag("!!!///...");
+        assert!(!empty_a.is_empty());
+        assert!(!empty_b.is_empty());
+        assert!(!punct.is_empty());
+        assert_ne!(empty_a, empty_b);
+        assert_ne!(empty_a, punct);
+        assert!(empty_a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    }
+
+    #[test]
+    fn is_valid_android_cookies_path_enforces_app_cookies_file() {
+        assert!(is_valid_android_cookies_path(Path::new(
+            "/data/user/0/com.downplay.mobile/files/cookies/youtube_cookies.txt"
+        )));
+        assert!(is_valid_android_cookies_path(Path::new(
+            "/data/data/com.downplay.mobile/files/cookies/youtube_cookies.txt"
+        )));
+        assert!(!is_valid_android_cookies_path(Path::new(
+            "/data/user/0/com.downplay.mobile/files/cookies/other.txt"
+        )));
+        assert!(!is_valid_android_cookies_path(Path::new(
+            "/storage/emulated/0/Download/youtube_cookies.txt"
+        )));
+        assert!(!is_valid_android_cookies_path(Path::new(
+            "/etc/passwd"
+        )));
     }
 }

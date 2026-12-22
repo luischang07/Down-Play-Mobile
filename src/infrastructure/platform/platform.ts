@@ -5,6 +5,16 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../../shared/types';
+import { validateMediaUrl } from '../../features/analyzer/domain/supportedPlatforms';
+import { isValidLoginProvider, resolveSafeLoginBrowserUrl } from '../../shared/lib/safeUrl';
+
+const ALLOWED_PLAYBACK_ACTIONS = new Set<'play' | 'pause' | 'next' | 'previous' | 'seekTo'>([
+  'play',
+  'pause',
+  'next',
+  'previous',
+  'seekTo',
+]);
 
 export interface ImportedTrack {
   title: string;
@@ -907,10 +917,14 @@ export class PlatformService {
     scrapedJson?: string | null;
     error?: string | null;
   }> {
+    if (!isValidLoginProvider(provider)) {
+      return { success: false, cancelled: true, error: 'Unsupported login provider' };
+    }
     if (!isTauri()) {
       return { success: false, cancelled: true, error: 'Android runtime required' };
     }
-    return await invoke('plugin:downplay|open_login_browser', { provider, url });
+    const safeUrl = resolveSafeLoginBrowserUrl(provider, url);
+    return await invoke('plugin:downplay|open_login_browser', { provider, url: safeUrl });
   }
 
   public static async openAmazonLoginWebview(url: string): Promise<boolean> {
@@ -1023,8 +1037,13 @@ export class PlatformService {
   public static subscribePipModeChanged(onChanged: (active: boolean) => void): () => void {
     if (typeof window === 'undefined') return () => {};
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ active?: boolean }>).detail;
-      onChanged(Boolean(detail?.active));
+      const detail = (e as CustomEvent<{ active?: unknown; inPip?: unknown }>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      if (typeof detail.active === 'boolean') {
+        onChanged(detail.active);
+      } else if (typeof detail.inPip === 'boolean') {
+        onChanged(detail.inPip);
+      }
     };
     window.addEventListener('downplay:pip-mode-changed', handler);
     return () => {
@@ -1087,13 +1106,26 @@ export class PlatformService {
     const handler = (e: Event) => {
       const detail = (
         e as CustomEvent<{
-          action?: 'play' | 'pause' | 'next' | 'previous' | 'seekTo';
-          positionMs?: number | null;
+          action?: unknown;
+          positionMs?: unknown;
         }>
       ).detail;
-      if (detail?.action) {
-        onAction(detail.action, typeof detail.positionMs === 'number' ? detail.positionMs : undefined);
+      if (!detail || typeof detail !== 'object') return;
+      if (
+        typeof detail.action !== 'string' ||
+        !ALLOWED_PLAYBACK_ACTIONS.has(detail.action as 'play' | 'pause' | 'next' | 'previous' | 'seekTo')
+      ) {
+        return;
       }
+      const action = detail.action as 'play' | 'pause' | 'next' | 'previous' | 'seekTo';
+      if (action === 'seekTo') {
+        if (typeof detail.positionMs !== 'number' || !Number.isFinite(detail.positionMs) || detail.positionMs < 0) {
+          return;
+        }
+        onAction(action, detail.positionMs);
+        return;
+      }
+      onAction(action, undefined);
     };
     window.addEventListener('downplay:playback-action', handler);
     return () => {
@@ -1104,8 +1136,12 @@ export class PlatformService {
   public static subscribeSharedUrl(onUrl: (url: string) => void): () => void {
     if (typeof window === 'undefined') return () => {};
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ url?: string }>).detail;
-      if (detail?.url) onUrl(detail.url);
+      const detail = (e as CustomEvent<{ url?: unknown }>).detail;
+      if (!detail || typeof detail !== 'object' || typeof detail.url !== 'string') return;
+      const check = validateMediaUrl(detail.url);
+      if (check.valid) {
+        onUrl(check.url);
+      }
     };
     window.addEventListener('downplay:shared-url', handler);
     return () => {
@@ -1116,7 +1152,9 @@ export class PlatformService {
   public static async getInitialSharedUrl(): Promise<string | null> {
     if (!isTauri()) return null;
     const res = await invoke<{ url?: string | null }>('plugin:downplay|get_initial_shared_url').catch(() => null);
-    return res?.url ?? null;
+    if (typeof res?.url !== 'string') return null;
+    const check = validateMediaUrl(res.url);
+    return check.valid ? check.url : null;
   }
 
   public static async readClipboardText(): Promise<string> {

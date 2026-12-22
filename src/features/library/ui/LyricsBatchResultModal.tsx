@@ -18,6 +18,7 @@ import { useLanguage } from '../../../app/providers/LanguageContext';
 import { formatDuration } from '../../analyzer/domain/timeRange';
 
 const durationProbeCache = new Map<string, number>();
+const MAX_LRC_FILE_BYTES = 512 * 1024; // 512 KB
 
 interface LyricsBatchResultModalProps {
   foundCount: number;
@@ -154,10 +155,15 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !activeItem?.filePath || importingLrc) return;
+    if (file.size > MAX_LRC_FILE_BYTES) {
+      setSearchError('LRC file is too large (max 512 KB).');
+      return;
+    }
     setImportingLrc(true);
     setSearchError(null);
     try {
-      const text = await file.text();
+      const rawText = await file.text();
+      const text = rawText.replace(/\0/g, '');
       if (!text.trim()) {
         setSearchError('Empty .lrc file.');
         return;

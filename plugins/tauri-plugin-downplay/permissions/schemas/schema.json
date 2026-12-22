@@ -319,18 +319,6 @@
           "markdownDescription": "Denies the clear_login_browser_data command without any pre-configured scope."
         },
         {
-          "description": "Enables the delete_media command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-delete-media",
-          "markdownDescription": "Enables the delete_media command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the delete_media command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-delete-media",
-          "markdownDescription": "Denies the delete_media command without any pre-configured scope."
-        },
-        {
           "description": "Enables the enter_pip command without any pre-configured scope.",
           "type": "string",
           "const": "allow-enter-pip",
@@ -353,18 +341,6 @@
           "type": "string",
           "const": "deny-exit-app",
           "markdownDescription": "Denies the exit_app command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the ffmpeg_exec command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-ffmpeg-exec",
-          "markdownDescription": "Enables the ffmpeg_exec command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the ffmpeg_exec command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-ffmpeg-exec",
-          "markdownDescription": "Denies the ffmpeg_exec command without any pre-configured scope."
         },
         {
           "description": "Enables the get_initial_shared_url command without any pre-configured scope.",
@@ -415,18 +391,6 @@
           "markdownDescription": "Denies the get_youtube_cookie_status command without any pre-configured scope."
         },
         {
-          "description": "Enables the install_apk command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-install-apk",
-          "markdownDescription": "Enables the install_apk command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the install_apk command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-install-apk",
-          "markdownDescription": "Denies the install_apk command without any pre-configured scope."
-        },
-        {
           "description": "Enables the open_folder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-folder",
@@ -461,18 +425,6 @@
           "type": "string",
           "const": "deny-pick-folder",
           "markdownDescription": "Denies the pick_folder command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the publish_media command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-publish-media",
-          "markdownDescription": "Enables the publish_media command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the publish_media command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-publish-media",
-          "markdownDescription": "Denies the publish_media command without any pre-configured scope."
         },
         {
           "description": "Enables the read_clipboard command without any pre-configured scope.",
@@ -595,58 +547,10 @@
           "markdownDescription": "Denies the update_playback_state command without any pre-configured scope."
         },
         {
-          "description": "Enables the ytdlp_cancel command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-ytdlp-cancel",
-          "markdownDescription": "Enables the ytdlp_cancel command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the ytdlp_cancel command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-ytdlp-cancel",
-          "markdownDescription": "Denies the ytdlp_cancel command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the ytdlp_exec command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-ytdlp-exec",
-          "markdownDescription": "Enables the ytdlp_exec command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the ytdlp_exec command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-ytdlp-exec",
-          "markdownDescription": "Denies the ytdlp_exec command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the ytdlp_update command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-ytdlp-update",
-          "markdownDescription": "Enables the ytdlp_update command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the ytdlp_update command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-ytdlp-update",
-          "markdownDescription": "Denies the ytdlp_update command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the ytdlp_version command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-ytdlp-version",
-          "markdownDescription": "Enables the ytdlp_version command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the ytdlp_version command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-ytdlp-version",
-          "markdownDescription": "Denies the ytdlp_version command without any pre-configured scope."
-        },
-        {
-          "description": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-ytdlp-exec`\n- `allow-ytdlp-cancel`\n- `allow-ytdlp-update`\n- `allow-ytdlp-version`\n- `allow-ffmpeg-exec`\n- `allow-publish-media`\n- `allow-delete-media`\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-install-apk`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`",
+          "description": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-ytdlp-exec`\n- `allow-ytdlp-cancel`\n- `allow-ytdlp-update`\n- `allow-ytdlp-version`\n- `allow-ffmpeg-exec`\n- `allow-publish-media`\n- `allow-delete-media`\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-install-apk`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`"
+          "markdownDescription": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`"
         }
       ]
     }

@@ -22,6 +22,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -34,10 +35,14 @@ object V8ChallengeServer {
     private const val TAG = "DownPlayV8"
     private const val MAX_CACHED_PLAYERS = 4
     private const val DISK_SLICE_CHARS = 256 * 1024
+    private const val MAX_CONCURRENT_CLIENTS = 4
+    private const val HEADER_READ_TIMEOUT_MS = 5_000
+    private const val BODY_READ_TIMEOUT_MS = 35_000
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initMutex = Mutex()
     private val evalMutex = Mutex()
+    private val clientSemaphore = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val namedDataSeq = AtomicLong(0L)
 
     @Volatile
@@ -415,7 +420,30 @@ object V8ChallengeServer {
             while (!ss.isClosed) {
                 try {
                     val client = ss.accept()
-                    scope.launch { handleClient(client) }
+                    if (!clientSemaphore.tryAcquire(250, TimeUnit.MILLISECONDS)) {
+                        scope.launch {
+                            runCatching {
+                                client.use { sock ->
+                                    sock.soTimeout = 1_000
+                                    writeHttpResponse(
+                                        sock,
+                                        503,
+                                        """{"status":"error","error":"too many concurrent requests"}"""
+                                    )
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    scope.launch {
+                        try {
+                            handleClient(client)
+                        } catch (_: Throwable) {
+                            // connection closed / timed out
+                        } finally {
+                            clientSemaphore.release()
+                        }
+                    }
                 } catch (_: Throwable) {
                     if (ss.isClosed) break
                 }
@@ -425,11 +453,16 @@ object V8ChallengeServer {
 
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
-            sock.soTimeout = 35_000
+            sock.soTimeout = HEADER_READ_TIMEOUT_MS
+            val headerDeadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HEADER_READ_TIMEOUT_MS.toLong())
             val input = BufferedInputStream(sock.getInputStream())
             val headerBuf = ByteArrayOutputStream()
             var state = 0
             while (true) {
+                if (System.nanoTime() > headerDeadlineNs) {
+                    writeHttpResponse(sock, 408, """{"status":"error","error":"header timeout"}""")
+                    return
+                }
                 val b = input.read()
                 if (b < 0) return
                 headerBuf.write(b)
@@ -444,6 +477,8 @@ object V8ChallengeServer {
                 if (headerBuf.size() > 32 * 1024) return
             }
 
+            sock.soTimeout = BODY_READ_TIMEOUT_MS
+
             val headerLines = headerBuf.toString(Charsets.UTF_8.name()).split("\r\n")
             val requestLine = headerLines.firstOrNull() ?: return
             val parts = requestLine.split(" ")
@@ -452,6 +487,7 @@ object V8ChallengeServer {
 
             var contentLength = 0
             var reqToken = ""
+            var reqHost = ""
             for (line in headerLines.drop(1)) {
                 val colon = line.indexOf(':')
                 if (colon <= 0) continue
@@ -460,10 +496,19 @@ object V8ChallengeServer {
                 when (name) {
                     "content-length" -> contentLength = value.toIntOrNull() ?: 0
                     "x-downplay-token" -> reqToken = value
+                    "host" -> reqHost = value
                 }
             }
 
-            if (reqToken != token) {
+            if (reqHost != "127.0.0.1:$port") {
+                writeHttpResponse(sock, 403, """{"status":"error","error":"forbidden host"}""")
+                return
+            }
+            val tokenMatches = reqToken.isNotEmpty() && MessageDigest.isEqual(
+                reqToken.toByteArray(Charsets.UTF_8),
+                token.toByteArray(Charsets.UTF_8)
+            )
+            if (!tokenMatches) {
                 writeHttpResponse(sock, 403, """{"status":"error","error":"forbidden"}""")
                 return
             }
@@ -483,6 +528,10 @@ object V8ChallengeServer {
                 if (n < 0) break
                 read += n
             }
+            if (read < contentLength) {
+                writeHttpResponse(sock, 400, """{"status":"error","error":"truncated request body"}""")
+                return
+            }
 
             val (status, respBody) = handleSolve(body)
             writeHttpResponse(sock, status, respBody)
@@ -496,6 +545,8 @@ object V8ChallengeServer {
             400 -> "Bad Request"
             403 -> "Forbidden"
             404 -> "Not Found"
+            408 -> "Request Timeout"
+            503 -> "Service Unavailable"
             else -> "Internal Server Error"
         }
         val headers = "HTTP/1.1 $status $statusText\r\n" +
@@ -517,7 +568,12 @@ object V8ChallengeServer {
             .put("port", port)
             .put("token", secret)
             .toString()
-        File(pkgDir, "v8_bridge.json").writeText(config, Charsets.UTF_8)
+        val configFile = File(pkgDir, "v8_bridge.json")
+        configFile.writeText(config, Charsets.UTF_8)
+        configFile.setReadable(false, false)
+        configFile.setReadable(true, true)
+        configFile.setWritable(false, false)
+        configFile.setWritable(true, true)
         File(extDir, "downplay_v8_jcp.py").writeText(PYTHON_PLUGIN_SOURCE, Charsets.UTF_8)
         return root
     }
@@ -580,7 +636,8 @@ class DownPlayV8JCP(EJSBaseJCP, BuiltinIEContentProvider):
             },
             method='POST',
         )
-        with urllib.request.urlopen(req, timeout=35) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=35) as resp:
             return json.loads(resp.read().decode('utf-8'))
 
     def _real_bulk_solve(self, /, requests: list[JsChallengeRequest]):

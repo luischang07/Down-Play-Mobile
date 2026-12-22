@@ -135,6 +135,12 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         private const val DOWNLOAD_CHANNEL_ID = "downplay_downloads"
         private const val DOWNLOAD_PROGRESS_NOTIF_ID = 7002
         private const val DOWNLOAD_DONE_NOTIF_ID = 7003
+        private val SHAREABLE_EXTENSIONS = setOf(
+            "mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "wma", "weba",
+            "mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp", "ts",
+            "jpg", "jpeg", "png", "webp",
+            "lrc", "vtt", "srt", "ass", "ssa"
+        )
 
         @Volatile
         private var instance: DownPlayPlugin? = null
@@ -500,6 +506,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(PlaybackStateArgs::class.java)
         val intent = Intent(activity, PlaybackService::class.java).apply {
             action = PlaybackService.ACTION_UPDATE_STATE
+            putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
             putExtra(PlaybackService.EXTRA_TITLE, args.title)
             putExtra(PlaybackService.EXTRA_ARTIST, args.artist)
             putExtra(PlaybackService.EXTRA_ARTWORK_URL, args.artworkUrl)
@@ -521,6 +528,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     fun stopPlaybackService(invoke: Invoke) {
         val intent = Intent(activity, PlaybackService::class.java).apply {
             action = PlaybackService.ACTION_STOP_SERVICE
+            putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
         }
         activity.startService(intent)
         invoke.resolve()
@@ -529,9 +537,17 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun shareFile(invoke: Invoke) {
         val args = invoke.parseArgs(PathArg::class.java)
-        val file = File(args.path)
-        if (!file.exists()) {
+        val file = runCatching { File(args.path).canonicalFile }.getOrNull()
+        if (file == null || !file.isFile) {
             invoke.reject("File not found: ${args.path}")
+            return
+        }
+        if (!MediaStoreBridge.isAllowedMediaPath(activity, file)) {
+            invoke.reject("Sharing files outside allowed media directories is not permitted")
+            return
+        }
+        if (file.extension.lowercase() !in SHAREABLE_EXTENSIONS) {
+            invoke.reject("Sharing this file type is not permitted")
             return
         }
         val authority = "${activity.packageName}.fileprovider"

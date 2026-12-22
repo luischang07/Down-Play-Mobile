@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import {
   X,
   Loader2,
@@ -13,7 +13,8 @@ import {
   Scissors,
   ListTree,
   Layers,
-  ListMusic
+  ListMusic,
+  Clipboard
 } from 'lucide-react';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
@@ -26,9 +27,59 @@ import { extractBatchUrls } from '../domain/batchUrls';
 import { extractFirstHttpUrl } from '../../../shell/searchContext';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../../../shared/constants/app';
+import { isValidYouTubePreview } from '../../../shared/lib/safeUrl';
 
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
 const seenAutoPastedUrls = new Set<string>();
+const MAX_BATCH_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+
+const CLIPBOARD_BANNER_COPY: Record<string, { title: string; paste: string; fileTooLarge: string }> = {
+  es: {
+    title: '¿Pegar enlace copiado?',
+    paste: 'Pegar',
+    fileTooLarge: 'El archivo de lote es demasiado grande (máximo 2 MB).',
+  },
+  en: {
+    title: 'Paste copied link?',
+    paste: 'Paste',
+    fileTooLarge: 'Batch file is too large (maximum 2 MB).',
+  },
+  pt: {
+    title: 'Colar link copiado?',
+    paste: 'Colar',
+    fileTooLarge: 'O arquivo em lote é muito grande (máximo 2 MB).',
+  },
+  fr: {
+    title: 'Coller le lien copié ?',
+    paste: 'Coller',
+    fileTooLarge: 'Le fichier de lot est trop volumineux (maximum 2 Mo).',
+  },
+  ja: {
+    title: 'コピーしたリンクを貼り付けますか？',
+    paste: '貼り付け',
+    fileTooLarge: 'バッチファイルが大きすぎます（最大 2 MB）。',
+  },
+  ko: {
+    title: '복사한 링크를 붙여넣을까요?',
+    paste: '붙여넣기',
+    fileTooLarge: '일괄 파일이 너무 큽니다 (최대 2MB).',
+  },
+  zh: {
+    title: '粘贴已复制的链接？',
+    paste: '粘贴',
+    fileTooLarge: '批量文件过大（最大 2 MB）。',
+  },
+  hi: {
+    title: 'कॉपी किया गया लिंक पेस्ट करें?',
+    paste: 'पेस्ट करें',
+    fileTooLarge: 'बैच फ़ाइल बहुत बड़ी है (अधिकतम 2 MB)।',
+  },
+  ar: {
+    title: 'هل تريد لصق الرابط المنسوخ؟',
+    paste: 'لصق',
+    fileTooLarge: 'ملف الدفعة كبير جداً (الحد الأقصى 2 ميجابايت).',
+  },
+};
 import { SubtitlePicker } from './SubtitlePicker';
 import { MarqueeText } from '../../../shared/ui/MarqueeText';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
@@ -123,8 +174,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   trimState,
   onTrimStateChange
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const clipboardCopy = CLIPBOARD_BANNER_COPY[language] || CLIPBOARD_BANNER_COPY.en;
   const [inputUrl, setInputUrl] = useState(currentUrl || '');
+  const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
@@ -143,9 +196,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       setImportModalMounted(true);
     }
   }, [showImportModal, importModalMounted]);
-  const lastAutoPastedRef = useRef<string>('');
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
+  const canPreviewYouTube = !isPlaylist && isValidYouTubePreview(currentUrl || inputUrl, metadata?.id);
   const playlistEntries = metadata?.entries || [];
   const chapters = metadata?.chapters || [];
   const availableSubtitles = metadata?.availableSubtitles || [];
@@ -181,8 +234,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   useEffect(() => {
     setInputUrl(currentUrl || '');
-    if (currentUrl.trim()) {
-      seenAutoPastedUrls.add(currentUrl.trim());
+    const trimmed = currentUrl.trim();
+    if (trimmed) {
+      seenAutoPastedUrls.add(trimmed);
+      setClipboardSuggestion((prev) => (prev === trimmed ? null : prev));
     }
   }, [currentUrl]);
 
@@ -213,53 +268,41 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   }, [quality, qualityOptions, onQualityChange]);
 
   useEffect(() => {
-    let retryTimer: number | null = null;
+    let active = true;
     const checkClipboard = async () => {
       try {
         const text = await PlatformService.readClipboardText();
+        if (!active) return;
         const extracted = extractFirstHttpUrl(text || '') ?? text?.trim();
         if (
           extracted &&
           isSupportedAutoPasteUrl(extracted) &&
           !seenAutoPastedUrls.has(extracted) &&
-          extracted !== lastAutoPastedRef.current &&
-          !inputUrl.trim()
+          extracted !== currentUrl.trim() &&
+          extracted !== inputUrl.trim()
         ) {
-          seenAutoPastedUrls.add(extracted);
-          lastAutoPastedRef.current = extracted;
-          setInputUrl(extracted);
-          setValidationError(null);
-          onSearch(extracted);
+          setClipboardSuggestion(extracted);
         }
       } catch {
         // Clipboard permission not granted
       }
     };
 
-    const scheduleCheck = () => {
-      void checkClipboard();
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      retryTimer = window.setTimeout(() => {
-        retryTimer = null;
-        void checkClipboard();
-      }, 220);
-    };
-
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        scheduleCheck();
+        void checkClipboard();
       }
     };
 
-    scheduleCheck();
-    window.addEventListener('focus', scheduleCheck);
+    void checkClipboard();
+    window.addEventListener('focus', checkClipboard);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      window.removeEventListener('focus', scheduleCheck);
+      active = false;
+      window.removeEventListener('focus', checkClipboard);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [inputUrl, onSearch]);
+  }, [currentUrl, inputUrl]);
 
   const handleBatchTextInput = (raw: string) => {
     const urls = extractBatchUrls(raw);
@@ -291,6 +334,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     const files = Array.from(e.dataTransfer.files || []);
     const txtFile = files.find((f) => f.name.toLowerCase().endsWith('.txt') || f.type.startsWith('text/'));
     if (txtFile) {
+      if (txtFile.size > MAX_BATCH_FILE_BYTES) {
+        setValidationError(clipboardCopy.fileTooLarge);
+        return;
+      }
       try {
         const content = await txtFile.text();
         handleBatchTextInput(content);
@@ -455,6 +502,51 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         </button>
       </div>
 
+      {clipboardSuggestion && (
+        <div className="ws-panel px-3 py-2.5 flex items-center justify-between gap-2.5 border border-rose-500/35 bg-rose-500/[0.06] animate-slide-up">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            <div className="w-7 h-7 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0">
+              <Clipboard className="w-3.5 h-3.5 text-rose-400" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-semibold text-slate-200 truncate">
+                {clipboardCopy.title}
+              </div>
+              <div className="text-[11px] font-mono text-slate-400 truncate">
+                {clipboardSuggestion}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const target = clipboardSuggestion;
+                seenAutoPastedUrls.add(target);
+                setClipboardSuggestion(null);
+                setInputUrl(target);
+                setValidationError(null);
+                onSearch(target);
+              }}
+              className="btn-action-primary px-3 py-1.5 text-xs font-semibold"
+            >
+              {clipboardCopy.paste}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                seenAutoPastedUrls.add(clipboardSuggestion);
+                setClipboardSuggestion(null);
+              }}
+              aria-label={t.common.close}
+              className="p-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-400 hover:text-white transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {validationError && (
         <div className="flex items-center gap-1.5 text-xs text-rose-400 px-1">
           <AlertCircle className="w-3.5 h-3.5" />
@@ -602,12 +694,14 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
           {/* Vista previa + Título */}
           <div className="lg:col-span-5 ws-panel p-4 space-y-3.5">
             <div className="relative aspect-video rounded-[7px] overflow-hidden bg-black/40 border border-white/[0.06] group">
-              {!isPlaylist && isPlayingPreview && metadata.id ? (
+              {canPreviewYouTube && isPlayingPreview && metadata.id ? (
                 <iframe
                   src={buildYouTubeEmbedUrl(metadata.id)}
                   title={metadata.title}
                   className="w-full h-full"
                   allow="autoplay; encrypted-media"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  sandbox="allow-scripts allow-same-origin allow-presentation"
                   allowFullScreen
                 />
               ) : (
@@ -617,7 +711,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                     alt={metadata.title}
                     className="w-full h-full object-cover"
                   />
-                  {!isPlaylist && (
+                  {canPreviewYouTube && (
                     <button
                       type="button"
                       onClick={() => setIsPlayingPreview(true)}

@@ -1,5 +1,4 @@
-(function() {
-  if (typeof window.__dpSendBridgePayload === "function") return;
+const __dpSendBridgePayload = (function() {
   function chunkUtf16Safe(str, maxChars) {
     const chunks = [];
     let start = 0;
@@ -14,7 +13,7 @@
     }
     return chunks.length ? chunks : ["{}"];
   }
-  window.__dpSendBridgePayload = function(nonce, payload) {
+  return function(nonce, payload) {
     const chunks = chunkUtf16Safe(JSON.stringify(payload), 2200);
     const total = chunks.length;
     for (let i = 0; i < total; i++) {

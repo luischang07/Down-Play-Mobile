@@ -77,6 +77,15 @@ class LoginBrowserActivity : AppCompatActivity() {
         targetUrl = intent.getStringExtra(EXTRA_URL) ?: "https://accounts.google.com/ServiceLogin?service=youtube"
         desktopMode = provider == "amazon" || provider == "apple"
 
+        if (ProviderNavigationPolicy.classify(provider, targetUrl) != ProviderNavigationPolicy.Decision.ALLOW) {
+            val out = Intent().apply {
+                putExtra(RESULT_ERROR, "Disallowed target URL for provider $provider")
+            }
+            setResult(Activity.RESULT_CANCELED, out)
+            finish()
+            return
+        }
+
         if (provider != "youtube") {
             bridgeNonce = generateNonce()
             chunkAssembler = BridgeChunkAssembler(bridgeNonce)
@@ -184,7 +193,13 @@ class LoginBrowserActivity : AppCompatActivity() {
         val settings: WebSettings = webView.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.databaseEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.userAgentString = if (desktopMode) CHROME_DESKTOP_UA else CHROME_MOBILE_UA
@@ -202,7 +217,9 @@ class LoginBrowserActivity : AppCompatActivity() {
                 val decision = ProviderNavigationPolicy.classify(provider, url)
                 return when (decision) {
                     ProviderNavigationPolicy.Decision.BRIDGE -> {
-                        handleBridgeUrl(url)
+                        if (request.isForMainFrame) {
+                            handleBridgeUrl(url)
+                        }
                         true
                     }
                     ProviderNavigationPolicy.Decision.ALLOW -> false
@@ -221,7 +238,7 @@ class LoginBrowserActivity : AppCompatActivity() {
                     if (hasYouTubeAuthCookies()) {
                         exportYouTubeCookiesAndFinish()
                     }
-                } else if (url != null && url != "about:blank") {
+                } else if (url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
                     scraperScript?.let { script ->
                         webView.evaluateJavascript(script, null)
                     }
@@ -242,15 +259,7 @@ class LoginBrowserActivity : AppCompatActivity() {
                 setResult(Activity.RESULT_OK, out)
                 finish()
             }
-            is BridgeChunkAssembler.ChunkResult.Rejected -> {
-                if (finished) return
-                finished = true
-                val out = Intent().apply {
-                    putExtra(RESULT_ERROR, res.reason)
-                }
-                setResult(Activity.RESULT_CANCELED, out)
-                finish()
-            }
+            is BridgeChunkAssembler.ChunkResult.Rejected -> Unit
             else -> Unit
         }
     }
@@ -259,8 +268,11 @@ class LoginBrowserActivity : AppCompatActivity() {
         if (provider == "youtube") {
             exportYouTubeCookiesAndFinish()
         } else {
-            scraperScript?.let { script ->
-                webView.evaluateJavascript(script, null)
+            val currentUrl = webView.url
+            if (currentUrl != null && ProviderNavigationPolicy.isScraperContentHost(provider, currentUrl)) {
+                scraperScript?.let { script ->
+                    webView.evaluateJavascript(script, null)
+                }
             }
         }
     }
@@ -298,6 +310,10 @@ class LoginBrowserActivity : AppCompatActivity() {
 
         val outFile = youtubeCookiesFile(this)
         outFile.writeText(NetscapeCookieWriter.format(entries), Charsets.UTF_8)
+        outFile.setReadable(false, false)
+        outFile.setReadable(true, true)
+        outFile.setWritable(false, false)
+        outFile.setWritable(true, true)
         finished = true
         val out = Intent().apply {
             putExtra(RESULT_COOKIES_FILE, outFile.absolutePath)
@@ -315,7 +331,7 @@ class LoginBrowserActivity : AppCompatActivity() {
         }
         val prelude = assets.open("scrapers/bridge_prelude.js").bufferedReader().use { it.readText() }
         val scraper = assets.open("scrapers/$fileName").bufferedReader().use { it.readText() }
-        return "$prelude\n$scraper"
+        return "(function() {\n$prelude\n$scraper\n})();"
             .replace("__DOWNPLAY_NONCE__", nonce)
             .replace("__DOWNPLAY_BRIDGE_HOST__", BridgeChunkAssembler.BRIDGE_HOST)
     }
@@ -335,7 +351,9 @@ class LoginBrowserActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        webView.destroy()
+        if (::webView.isInitialized) {
+            webView.destroy()
+        }
         super.onDestroy()
     }
 }

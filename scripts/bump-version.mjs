@@ -6,6 +6,7 @@ const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageJsonPath = resolve(rootDir, 'package.json');
 const cargoTomlPath = resolve(rootDir, 'src-tauri', 'Cargo.toml');
 const tauriConfPath = resolve(rootDir, 'src-tauri', 'tauri.conf.json');
+const tauriAndroidPropsPath = resolve(rootDir, 'src-tauri', 'gen', 'android', 'app', 'tauri.properties');
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 
@@ -68,14 +69,17 @@ function updateTauriConf(content, nextVersion) {
     throw new Error('Could not find "version" in src-tauri/tauri.conf.json');
   }
 
-  let titleReplaced = false;
   updated = updated.replace(/^(\s*"title"\s*:\s*"Down-Play v)([^"]+)(")/m, (_, p1, _old, p3) => {
-    titleReplaced = true;
     return `${p1}${nextVersion}${p3}`;
   });
-  if (!titleReplaced) {
-    throw new Error('Could not find "title": "Down-Play v..." in src-tauri/tauri.conf.json');
-  }
+  return updated;
+}
+
+function updateAndroidTauriProps(content, nextVersion) {
+  const [major, minor, patch] = nextVersion.split('.').map(Number);
+  const versionCode = major * 1_000_000 + minor * 1_000 + patch;
+  let updated = content.replace(/^(tauri\.android\.versionName=).*$/m, `$1${nextVersion}`);
+  updated = updated.replace(/^(tauri\.android\.versionCode=).*$/m, `$1${versionCode}`);
   return updated;
 }
 
@@ -104,15 +108,18 @@ function main() {
 
   const cargoRaw = readFileSync(cargoTomlPath, 'utf8');
   const tauriConfRaw = readFileSync(tauriConfPath, 'utf8');
+  const androidPropsRaw = readFileSync(tauriAndroidPropsPath, 'utf8');
 
   const nextPkg = updatePackageJson(pkgRaw, nextVersion);
   const nextCargo = updateCargoToml(cargoRaw, nextVersion);
   const nextTauriConf = updateTauriConf(tauriConfRaw, nextVersion);
+  const nextAndroidProps = updateAndroidTauriProps(androidPropsRaw, nextVersion);
 
   const targets = [
     { label: 'package.json', path: packageJsonPath, content: nextPkg },
     { label: 'src-tauri/Cargo.toml', path: cargoTomlPath, content: nextCargo },
     { label: 'src-tauri/tauri.conf.json', path: tauriConfPath, content: nextTauriConf },
+    { label: 'src-tauri/gen/android/app/tauri.properties', path: tauriAndroidPropsPath, content: nextAndroidProps },
   ];
 
   if (dryRun) {

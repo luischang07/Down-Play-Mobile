@@ -58,6 +58,7 @@ import { LyricsBatchResultModal } from './LyricsBatchResultModal';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 import { SwipeableListRow } from './SwipeableListRow';
+import { isForbiddenObjectKey } from '../../../shared/lib/safeUrl';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const LIBRARY_VIEW_MODE_KEY = 'downplay_library_view_mode_v1';
@@ -70,13 +71,36 @@ interface PersistedLyricsBatchEntry {
 }
 
 function loadLyricsBatchCache(): Record<string, PersistedLyricsBatchEntry> {
+  const safe: Record<string, PersistedLyricsBatchEntry> = Object.create(null);
   try {
     const raw = localStorage.getItem(LYRICS_BATCH_CACHE_KEY);
-    if (!raw) return {};
+    if (!raw) return safe;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return safe;
+    }
+    for (const [key, value] of Object.entries(parsed)) {
+      if (isForbiddenObjectKey(key)) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const entry = value as Record<string, unknown>;
+      if (
+        typeof entry.audioSignature !== 'string' ||
+        typeof entry.foundCount !== 'number' ||
+        !Number.isFinite(entry.foundCount) ||
+        entry.foundCount < 0 ||
+        !Array.isArray(entry.notFoundKeys)
+      ) {
+        continue;
+      }
+      safe[key] = {
+        audioSignature: entry.audioSignature,
+        foundCount: Math.floor(entry.foundCount),
+        notFoundKeys: entry.notFoundKeys.filter((k): k is string => typeof k === 'string'),
+      };
+    }
+    return safe;
   } catch {
-    return {};
+    return safe;
   }
 }
 

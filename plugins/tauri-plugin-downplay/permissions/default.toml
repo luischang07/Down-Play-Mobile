@@ -3,13 +3,6 @@
 [default]
 description = "Default permissions for the Down-Play mobile plugin"
 permissions = [
-  "allow-ytdlp-exec",
-  "allow-ytdlp-cancel",
-  "allow-ytdlp-update",
-  "allow-ytdlp-version",
-  "allow-ffmpeg-exec",
-  "allow-publish-media",
-  "allow-delete-media",
   "allow-get-public-dirs",
   "allow-check-storage-permission",
   "allow-request-storage-permission",
@@ -20,7 +13,6 @@ permissions = [
   "allow-update-playback-state",
   "allow-stop-playback-service",
   "allow-share-file",
-  "allow-install-apk",
   "allow-get-initial-shared-url",
   "allow-read-clipboard",
   "allow-get-network-status",

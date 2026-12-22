@@ -149,7 +149,7 @@
       apiTracks: Array.from(state.apiMap.values()),
       error: errorCode || null
     };
-    window.__dpSendBridgePayload(NONCE, payload);
+    __dpSendBridgePayload(NONCE, payload);
   }
 
   const startedAt = Date.now();

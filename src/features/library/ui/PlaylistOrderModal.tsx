@@ -14,6 +14,8 @@ import {
 import { DownloadTask } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
+import { parseOrderMap, serializeOrderMapToJson } from '../domain/playlistOrder';
+import { isForbiddenObjectKey } from '../../../shared/lib/safeUrl';
 
 interface PlaylistOrderModalProps {
   folderPath: string;
@@ -37,21 +39,6 @@ function getFileName(filePath?: string): string {
   if (!filePath) return '';
   const parts = filePath.split(/[\\/]/);
   return parts[parts.length - 1] || '';
-}
-
-function parseOrderMap(raw: string): Record<string, number> | null {
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const map: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) return null;
-      map[k.toLowerCase()] = v;
-    }
-    return map;
-  } catch {
-    return null;
-  }
 }
 
 function buildRowsFromOrderMap(
@@ -91,9 +78,11 @@ function buildRowsFromOrderMap(
 }
 
 function serializeRowsToJson(rows: OrderRow[]): string {
-  const obj: Record<string, number> = {};
+  const obj: Record<string, number> = Object.create(null);
   rows.forEach((row, idx) => {
-    obj[row.fileKey] = idx + 1;
+    if (!isForbiddenObjectKey(row.fileKey)) {
+      obj[row.fileKey] = idx + 1;
+    }
   });
   return JSON.stringify(obj, null, 2) + '\n';
 }
@@ -518,7 +507,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
         setError(t.library.editOrderJsonInvalid);
         return;
       }
-      payload = jsonDraft;
+      payload = serializeOrderMapToJson(parsed);
     }
 
     setIsSaving(true);
