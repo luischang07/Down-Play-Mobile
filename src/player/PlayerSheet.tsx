@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, m, useMotionValue } from 'motion/react';
 import {
   ChevronDown,
+  ChevronsRight,
   Maximize,
   Minimize,
   Music,
@@ -19,9 +20,25 @@ import {
   Subtitles,
   ListMusic,
   Mic2,
+  ZoomIn,
 } from 'lucide-react';
 import { DownloadTask } from '../shared/types';
-import { shouldMinimizeFromDrag } from './playerGestureMath';
+import {
+  Point2D,
+  VideoZoomTransform,
+  clampVideoPan,
+  clampVideoZoomScale,
+  computeFocalZoomTransform,
+  computeFullscreenSwipeEnterVisual,
+  computeFullscreenSwipeExitVisual,
+  computePinchDistance,
+  computePinchMidpoint,
+  computeVideoPanBounds,
+  settleVideoZoomScale,
+  shouldEnterFullscreenFromSwipe,
+  shouldExitFullscreenFromSwipe,
+  shouldMinimizeFromDrag,
+} from './playerGestureMath';
 import { formatDuration } from '../features/analyzer/domain/timeRange';
 import { SubtitleOverlay } from '../features/player/ui/SubtitleOverlay';
 import {
@@ -172,6 +189,17 @@ const SubtitleOverlayWrapper: React.FC<SubtitleOverlayWrapperProps> = React.memo
 );
 SubtitleOverlayWrapper.displayName = 'SubtitleOverlayWrapper';
 
+export interface FullscreenGestureVisual {
+  mode: 'none' | 'enter' | 'exit';
+  translateY: number;
+  scale: number;
+  backdropOpacity: number;
+  borderRadius: number;
+  animate?: boolean;
+}
+
+const IDENTITY_ZOOM: VideoZoomTransform = { scale: 1, tx: 0, ty: 0 };
+
 interface PlayerSheetProps {
   task: DownloadTask;
   playlist: DownloadTask[];
@@ -206,6 +234,8 @@ interface PlayerSheetProps {
   onEnterPip: () => void;
   onStageRectChange: (rect: VideoSlotRect | null) => void;
   onStageDragOffsetChange?: (offsetY: number) => void;
+  onVideoZoomChange?: (zoom: VideoZoomTransform, animateSnap?: boolean) => void;
+  onFullscreenGestureChange?: (visual: FullscreenGestureVisual) => void;
   onFullscreenChange: (fs: boolean) => void;
   exitFullscreenRef?: React.MutableRefObject<(() => boolean) | null>;
 }
@@ -244,6 +274,8 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   onEnterPip,
   onStageRectChange,
   onStageDragOffsetChange,
+  onVideoZoomChange,
+  onFullscreenGestureChange,
   onFullscreenChange,
   exitFullscreenRef,
 }) => {
@@ -264,6 +296,10 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [swipeHud, setSwipeHud] = useState<{ target: number; delta: number } | null>(null);
+  const [isHold2x, setIsHold2x] = useState(false);
+  const [zoomHud, setZoomHud] = useState<number | null>(null);
+  const [showRotateSuggestion, setShowRotateSuggestion] = useState(false);
+  const rotateSuggestionTimerRef = useRef<number | null>(null);
   const [seekIndicator, setSeekIndicator] = useState<{
     side: 'left' | 'right';
     seconds: number;
@@ -272,6 +308,27 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const [stageRect, setStageRect] = useState<VideoSlotRect | null>(null);
   const lastSubLangRef = useRef<string>('');
   const ownLyricsFullscreenRef = useRef(false);
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const hold2xActiveRef = useRef(false);
+  const hold2xTimerRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Map<number, Point2D>>(new Map());
+  const pinchBlockUntilAllUpRef = useRef(false);
+  const pinchStateRef = useRef<{
+    prevDist: number;
+    prevMidX: number;
+    prevMidY: number;
+    rect: DOMRect;
+  } | null>(null);
+  const videoZoomRef = useRef<VideoZoomTransform>(IDENTITY_ZOOM);
+  const zoomHudTimerRef = useRef<number | null>(null);
+  const audioStageArtRef = useRef<HTMLDivElement | null>(null);
+  const audioFsContentRef = useRef<HTMLDivElement | null>(null);
+  const stageControlsWrapRef = useRef<HTMLDivElement | null>(null);
+  const fsTopBarWrapRef = useRef<HTMLDivElement | null>(null);
+  const fsBottomControlsWrapRef = useRef<HTMLDivElement | null>(null);
+  const fsGestureResetTimerRef = useRef<number | null>(null);
+  const fsExitCommitTimerRef = useRef<number | null>(null);
 
   const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -294,7 +351,18 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     vy: number;
     startTime: number;
     startScrollTop: number;
-    mode: 'pending' | 'h-scrub' | 'v-minimize' | 'v-scroll';
+    startZoomTx: number;
+    startZoomTy: number;
+    onLyricsScroll: boolean;
+    mode:
+      | 'pending'
+      | 'h-scrub'
+      | 'v-minimize'
+      | 'v-scroll'
+      | 'v-fullscreen-enter'
+      | 'v-fullscreen-exit'
+      | 'zoom-pan'
+      | 'hold-2x';
     rect: DOMRect;
   } | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -312,30 +380,45 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     if (activeSubLang) lastSubLangRef.current = activeSubLang;
   }, [activeSubLang]);
 
-  // Synchronously flag fullscreen handoff before LyricsStage unmounts when switching from fullscreen lyrics to a video
-  if (!isAudio && ownLyricsFullscreenRef.current && typeof document !== 'undefined') {
-    document.documentElement.dataset.dpKeepFs = '1';
+  // Keep dpKeepFs active synchronously while PlayerSheet owns fullscreen (or is handing off from LyricsStage)
+  // so LyricsStage's delayed AnimatePresence unmount never reverts Android orientation back to portrait.
+  if (typeof document !== 'undefined') {
+    if (isFullscreen || (!isAudio && ownLyricsFullscreenRef.current)) {
+      document.documentElement.dataset.dpKeepFs = '1';
+    }
   }
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isFullscreen) {
+      document.documentElement.dataset.dpKeepFs = '1';
+    } else if (!ownLyricsFullscreenRef.current) {
+      delete document.documentElement.dataset.dpKeepFs;
+    }
+  }, [isFullscreen]);
 
   // Never keep Lyrics open for videos; if user was in standalone lyrics fullscreen, hand off to horizontal video fullscreen
   useEffect(() => {
     if (!isAudio) {
       const wasInOwnLyricsFs = ownLyricsFullscreenRef.current;
+      const wasInEmbeddedLyricsFs = isFullscreen && showFullscreenLyrics;
       ownLyricsFullscreenRef.current = false;
       if (activeTab === 'lyrics') setActiveTab('upnext');
       if (showFullscreenLyrics) setShowFullscreenLyrics(false);
       if (wasInOwnLyricsFs) {
+        if (typeof document !== 'undefined') {
+          document.documentElement.dataset.dpKeepFs = '1';
+        }
         setIsFullscreen(true);
         setControlsVisible(true);
         setSettingsView(null);
         onFullscreenChange(true);
-        PlatformService.setNativeFullscreen(true, true);
-        if (typeof document !== 'undefined') {
-          delete document.documentElement.dataset.dpKeepFs;
-        }
+        PlatformService.setNativeFullscreen(true, false, 'auto');
+      } else if (wasInEmbeddedLyricsFs) {
+        PlatformService.setNativeFullscreen(true, false, 'auto');
       }
     }
-  }, [isAudio, activeTab, showFullscreenLyrics, onFullscreenChange]);
+  }, [isAudio, activeTab, isFullscreen, showFullscreenLyrics, onFullscreenChange]);
 
   // Always show controls when switching to audio
   useEffect(() => {
@@ -463,8 +546,124 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     };
   }, [isFullscreen, isLandscape, measureStage, onStageRectChange]);
 
+  const stopHold2x = useCallback(() => {
+    if (hold2xTimerRef.current !== null) {
+      window.clearTimeout(hold2xTimerRef.current);
+      hold2xTimerRef.current = null;
+    }
+    if (hold2xActiveRef.current) {
+      hold2xActiveRef.current = false;
+      setIsHold2x(false);
+      if (videoRef.current) {
+        videoRef.current.playbackRate = playbackRateRef.current;
+      }
+    }
+  }, [videoRef]);
+
+  const clearFsGestureTimers = useCallback(() => {
+    if (fsGestureResetTimerRef.current !== null) {
+      window.clearTimeout(fsGestureResetTimerRef.current);
+      fsGestureResetTimerRef.current = null;
+    }
+    if (fsExitCommitTimerRef.current !== null) {
+      window.clearTimeout(fsExitCommitTimerRef.current);
+      fsExitCommitTimerRef.current = null;
+    }
+  }, []);
+
+  const resetAudioAndChromeGestureVisuals = useCallback(
+    (animateBack = false) => {
+      const transition = animateBack ? 'transform 220ms cubic-bezier(0.23, 1, 0.32, 1)' : '';
+      const opacityTransition = animateBack
+        ? 'opacity 180ms cubic-bezier(0.23, 1, 0.32, 1)'
+        : '';
+      const bgTransition = animateBack
+        ? 'background-color 220ms cubic-bezier(0.23, 1, 0.32, 1)'
+        : '';
+
+      if (audioStageArtRef.current) {
+        audioStageArtRef.current.style.transition = transition;
+        audioStageArtRef.current.style.transform = '';
+      }
+      if (audioFsContentRef.current) {
+        audioFsContentRef.current.style.transition = transition;
+        audioFsContentRef.current.style.transform = '';
+      }
+      if (fsContainerRef.current && isAudio) {
+        fsContainerRef.current.style.transition = bgTransition;
+        fsContainerRef.current.style.backgroundColor = '';
+      }
+      for (const el of [
+        stageControlsWrapRef.current,
+        fsTopBarWrapRef.current,
+        fsBottomControlsWrapRef.current,
+      ]) {
+        if (el) {
+          el.style.transition = opacityTransition;
+          el.style.opacity = '';
+        }
+      }
+      if (animateBack) {
+        if (fsGestureResetTimerRef.current !== null) {
+          window.clearTimeout(fsGestureResetTimerRef.current);
+        }
+        fsGestureResetTimerRef.current = window.setTimeout(() => {
+          fsGestureResetTimerRef.current = null;
+          if (audioStageArtRef.current) audioStageArtRef.current.style.transition = '';
+          if (audioFsContentRef.current) audioFsContentRef.current.style.transition = '';
+          if (fsContainerRef.current) fsContainerRef.current.style.transition = '';
+          for (const el of [
+            stageControlsWrapRef.current,
+            fsTopBarWrapRef.current,
+            fsBottomControlsWrapRef.current,
+          ]) {
+            if (el) el.style.transition = '';
+          }
+        }, 240);
+      }
+    },
+    [isAudio]
+  );
+
+  const resetAllFullscreenGestureVisuals = useCallback(
+    (animateBack = false) => {
+      onFullscreenGestureChange?.({
+        mode: 'none',
+        translateY: 0,
+        scale: 1,
+        backdropOpacity: 1,
+        borderRadius: 0,
+        animate: animateBack,
+      });
+      resetAudioAndChromeGestureVisuals(animateBack);
+    },
+    [onFullscreenGestureChange, resetAudioAndChromeGestureVisuals]
+  );
+
+  // Reset transient zoom, fullscreen gesture previews, and 2x hold when switching tracks
+  useEffect(() => {
+    stopHold2x();
+    clearFsGestureTimers();
+    resetAllFullscreenGestureVisuals(false);
+    videoZoomRef.current = IDENTITY_ZOOM;
+    pinchStateRef.current = null;
+    activePointersRef.current.clear();
+    pinchBlockUntilAllUpRef.current = false;
+    setZoomHud(null);
+    onVideoZoomChange?.(IDENTITY_ZOOM, false);
+  }, [task.id, stopHold2x, clearFsGestureTimers, resetAllFullscreenGestureVisuals, onVideoZoomChange]);
+
   const setFullscreenMode = useCallback(
     (next: boolean) => {
+      stopHold2x();
+      clearFsGestureTimers();
+      resetAllFullscreenGestureVisuals(false);
+      if (!next) {
+        videoZoomRef.current = IDENTITY_ZOOM;
+        pinchStateRef.current = null;
+        setZoomHud(null);
+        onVideoZoomChange?.(IDENTITY_ZOOM, false);
+      }
       setIsFullscreen(next);
       if (next && isAudio && activeTab === 'lyrics') {
         setShowFullscreenLyrics(true);
@@ -474,12 +673,21 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       setControlsVisible(true);
       setSettingsView(null);
       onFullscreenChange(next);
-      PlatformService.setNativeFullscreen(next, next);
+      PlatformService.setNativeFullscreen(next, next, next ? 'landscape' : undefined);
       if (!next) {
         requestAnimationFrame(measureStage);
       }
     },
-    [isAudio, activeTab, measureStage, onFullscreenChange]
+    [
+      isAudio,
+      activeTab,
+      measureStage,
+      onFullscreenChange,
+      onVideoZoomChange,
+      stopHold2x,
+      clearFsGestureTimers,
+      resetAllFullscreenGestureVisuals,
+    ]
   );
 
   // Allow hardware Back button to exit fullscreen back to normal player before minimizing
@@ -497,6 +705,36 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     };
   }, [exitFullscreenRef, isFullscreen, setFullscreenMode]);
 
+  // Subscribe to native Android first-tilt vertical rotate suggestion (when auto-rotate is off)
+  useEffect(() => {
+    const clearTimer = () => {
+      if (rotateSuggestionTimerRef.current !== null) {
+        window.clearTimeout(rotateSuggestionTimerRef.current);
+        rotateSuggestionTimerRef.current = null;
+      }
+    };
+    if (!isFullscreen) {
+      clearTimer();
+      setShowRotateSuggestion(false);
+      return;
+    }
+    const unsub = PlatformService.subscribeRotateSuggestion((visible) => {
+      clearTimer();
+      setShowRotateSuggestion(visible);
+      if (visible) {
+        rotateSuggestionTimerRef.current = window.setTimeout(() => {
+          rotateSuggestionTimerRef.current = null;
+          setShowRotateSuggestion(false);
+        }, 5000);
+      }
+    });
+    return () => {
+      unsub();
+      clearTimer();
+      setShowRotateSuggestion(false);
+    };
+  }, [isFullscreen]);
+
   // Re-measure stage right after returning from Android PiP
   useEffect(() => {
     if (!isSystemPip) {
@@ -512,13 +750,19 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   // Restore system bars, orientation, and timers on unmount
   useEffect(() => {
     return () => {
+      stopHold2x();
+      clearFsGestureTimers();
       if (singleTapTimerRef.current !== null) window.clearTimeout(singleTapTimerRef.current);
       if (seekFeedbackTimerRef.current !== null) window.clearTimeout(seekFeedbackTimerRef.current);
       if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+      if (zoomHudTimerRef.current !== null) window.clearTimeout(zoomHudTimerRef.current);
+      if (typeof document !== 'undefined') {
+        delete document.documentElement.dataset.dpKeepFs;
+      }
       onFullscreenChange(false);
       PlatformService.setNativeFullscreen(false, false);
     };
-  }, [onFullscreenChange]);
+  }, [onFullscreenChange, stopHold2x, clearFsGestureTimers]);
 
   // Auto-hide controls after 3.5s while playing (video always, audio in fullscreen)
   const scheduleControlsHide = useCallback(() => {
@@ -579,6 +823,18 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     const rel = (clientX - rect.left) / Math.max(1, rect.width);
     const zone: 'left' | 'center' | 'right' =
       rel < 0.35 ? 'left' : rel > 0.65 ? 'right' : 'center';
+
+    // Center tap toggles controls immediately (fullscreen is controlled via swipe up/down)
+    if (zone === 'center') {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      setControlsVisible((v) => !v);
+      return;
+    }
+
     const now = performance.now();
     const prev = lastTapRef.current;
 
@@ -586,11 +842,6 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       if (singleTapTimerRef.current !== null) {
         window.clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = null;
-      }
-      if (zone === 'center') {
-        lastTapRef.current = null;
-        setFullscreenMode(!isFullscreen);
-        return;
       }
       const nextCount = prev.count + 1;
       lastTapRef.current = { time: now, zone, count: nextCount };
@@ -616,11 +867,14 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     }, 240);
   };
 
-  // Unified gesture surface for both video & audio stages:
-  // - Single tap: toggle controls (video) or close settings menu
-  // - Double tap left/right: ±5s seek; double tap center: toggle horizontal fullscreen (video)
-  // - Horizontal drag: Samsung-style video/audio time scrub
-  // - Vertical drag on non-maximized stage: in portrait minimizes; in landscape scrolls sheet (or minimizes when pulling down at top!)
+  // Unified YouTube-style gesture surface for both video & audio stages:
+  // - Single tap: toggle controls (instant in center) or close settings menu
+  // - Double tap left/right: ±5s seek
+  // - Press & hold (360ms): temporary 2x playback speed while held
+  // - Horizontal drag (single finger): time scrub
+  // - Swipe up (non-fullscreen): enter fullscreen; swipe down (fullscreen): exit fullscreen
+  // - Swipe down (non-fullscreen): minimize sheet
+  // - Two-finger pinch (video): smooth zoom without triggering time scrub
   const handleStagePointerDown = (e: React.PointerEvent) => {
     if (
       (e.target as HTMLElement).closest(
@@ -629,14 +883,90 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     ) {
       return;
     }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
+
+    // Recover automatically if an OS gesture previously swallowed a pointerup/pointercancel
+    if (
+      e.isPrimary &&
+      activePointersRef.current.size > 0 &&
+      !activePointersRef.current.has(e.pointerId)
+    ) {
+      activePointersRef.current.clear();
+      pinchStateRef.current = null;
+      pinchBlockUntilAllUpRef.current = false;
+    }
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Multi-touch detected: abort any single-finger scrub/swipe/hold and enter pinch mode for video
+    if (activePointersRef.current.size >= 2) {
+      stopHold2x();
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = null;
+      const prevGesture = stageGestureRef.current;
+      stageGestureRef.current = null;
+      if (prevGesture?.mode === 'h-scrub') {
+        if (pendingSeekTimeRef.current !== null) {
+          onSeek(prevGesture.startTime);
+          pendingSeekTimeRef.current = null;
+        }
+        setIsScrubbing(false);
+        setSwipeHud(null);
+        setScrubTime(null);
+      } else if (prevGesture?.mode === 'v-minimize') {
+        dragReturnAnimRef.current?.stop();
+        dragReturnAnimRef.current = animate(dragY, 0, {
+          type: 'spring',
+          stiffness: 360,
+          damping: 36,
+        });
+      } else if (
+        prevGesture?.mode === 'v-fullscreen-enter' ||
+        prevGesture?.mode === 'v-fullscreen-exit'
+      ) {
+        resetAllFullscreenGestureVisuals(true);
+      }
+
+      pinchBlockUntilAllUpRef.current = true;
+
+      if (!isAudio && activePointersRef.current.size === 2) {
+        const pts = Array.from(activePointersRef.current.values());
+        const startDist = computePinchDistance(pts[0], pts[1]);
+        const mid = computePinchMidpoint(pts[0], pts[1]);
+        if (zoomHudTimerRef.current !== null) {
+          window.clearTimeout(zoomHudTimerRef.current);
+          zoomHudTimerRef.current = null;
+        }
+        pinchStateRef.current = {
+          prevDist: Math.max(10, startDist),
+          prevMidX: mid.x,
+          prevMidY: mid.y,
+          rect: (e.currentTarget as HTMLElement).getBoundingClientRect(),
+        };
+      }
+      return;
+    }
+
+    if (pinchBlockUntilAllUpRef.current) return;
+    if (fsExitCommitTimerRef.current !== null) return;
+
+    // Cancel any in-flight fullscreen gesture snap-back so interaction stays interruptible
+    clearFsGestureTimers();
+
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const onLyricsScroll = Boolean(
+      (e.target as HTMLElement).closest('[data-lyrics-line], [data-lyrics-scroll="true"]')
+    );
+    const pointerId = e.pointerId;
     stageGestureRef.current = {
-      pointerId: e.pointerId,
+      pointerId,
       startX: e.clientX,
       startY: e.clientY,
       lastY: e.clientY,
@@ -644,44 +974,167 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       vy: 0,
       startTime: videoRef.current?.currentTime ?? getPlaybackTime().currentTime,
       startScrollTop: sheetScrollRef.current?.scrollTop ?? 0,
+      startZoomTx: videoZoomRef.current.tx,
+      startZoomTy: videoZoomRef.current.ty,
+      onLyricsScroll,
       mode: 'pending',
       rect,
     };
+
+    // Start YouTube-style hold-for-2x timer (only when no settings menu or resume prompt is open)
+    if (hold2xTimerRef.current !== null) {
+      window.clearTimeout(hold2xTimerRef.current);
+    }
+    if (settingsView === null && resumePromptTime === null && !onLyricsScroll) {
+      hold2xTimerRef.current = window.setTimeout(() => {
+        hold2xTimerRef.current = null;
+        const activeG = stageGestureRef.current;
+        if (
+          !activeG ||
+          activeG.pointerId !== pointerId ||
+          activeG.mode !== 'pending' ||
+          activePointersRef.current.size !== 1 ||
+          pinchBlockUntilAllUpRef.current
+        ) {
+          return;
+        }
+        activeG.mode = 'hold-2x';
+        hold2xActiveRef.current = true;
+        setIsHold2x(true);
+        if (videoRef.current) {
+          videoRef.current.playbackRate = Math.max(2, playbackRateRef.current);
+        }
+      }, 360);
+    }
   };
 
   const handleStagePointerMove = (e: React.PointerEvent) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Two-finger focal-point pinch zoom + pan on video (YouTube-style)
+    if (pinchStateRef.current && activePointersRef.current.size === 2 && !isAudio) {
+      const ps = pinchStateRef.current;
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(10, computePinchDistance(pts[0], pts[1]));
+      const mid = computePinchMidpoint(pts[0], pts[1]);
+      const cur = videoZoomRef.current;
+      const nextScale = clampVideoZoomScale(cur.scale * (dist / ps.prevDist), {
+        allowUndershoot: true,
+      });
+      const vid = videoRef.current;
+      const nextZoom = computeFocalZoomTransform({
+        prevScale: cur.scale,
+        prevTx: cur.tx,
+        prevTy: cur.ty,
+        nextScale,
+        prevFocalX: ps.prevMidX,
+        prevFocalY: ps.prevMidY,
+        nextFocalX: mid.x,
+        nextFocalY: mid.y,
+        stageCenterX: ps.rect.left + ps.rect.width / 2,
+        stageCenterY: ps.rect.top + ps.rect.height / 2,
+        stageWidth: ps.rect.width,
+        stageHeight: ps.rect.height,
+        mediaWidth: vid?.videoWidth || 0,
+        mediaHeight: vid?.videoHeight || 0,
+        rubberBand: 0.25,
+      });
+      ps.prevDist = dist;
+      ps.prevMidX = mid.x;
+      ps.prevMidY = mid.y;
+      videoZoomRef.current = nextZoom;
+      onVideoZoomChange?.(nextZoom, false);
+      const roundedDisplay = Math.round(nextZoom.scale * 10) / 10;
+      setZoomHud((prev) => (prev === roundedDisplay ? prev : roundedDisplay));
+      return;
+    }
+
+    if (pinchBlockUntilAllUpRef.current) return;
+
     const g = stageGestureRef.current;
     if (!g || g.pointerId !== e.pointerId) return;
+    if (g.mode === 'hold-2x') return;
+
     const dx = e.clientX - g.startX;
     const dy = e.clientY - g.startY;
 
     if (g.mode === 'pending') {
-      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-      if (Math.abs(dx) >= Math.abs(dy) * 1.15 && duration > 0) {
-        g.mode = 'h-scrub';
-        setControlsVisible(true);
-        setIsScrubbing(true);
-      } else if (!isFullscreen) {
-        if (isLandscape && sheetScrollRef.current) {
-          // Scrolling up (finger moving up, dy < 0) or already scrolled down -> scroll the sheet
-          if (dy < 0 || g.startScrollTop > 2) {
-            g.mode = 'v-scroll';
-          } else {
-            g.mode = 'v-minimize';
-          }
-        } else if (dy > 12) {
-          g.mode = 'v-minimize';
-        } else {
-          stageGestureRef.current = null;
-          return;
+      if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
+        if (hold2xTimerRef.current !== null) {
+          window.clearTimeout(hold2xTimerRef.current);
+          hold2xTimerRef.current = null;
         }
-      } else {
-        stageGestureRef.current = null;
-        return;
+      }
+
+      // Single-finger pan when video is zoomed in (moves through video bounds without triggering seek/swipe)
+      if (!isAudio && videoZoomRef.current.scale > 1.01 && (Math.abs(dx) >= 8 || Math.abs(dy) >= 8)) {
+        const vid = videoRef.current;
+        const bounds = computeVideoPanBounds(
+          g.rect.width,
+          g.rect.height,
+          videoZoomRef.current.scale,
+          vid?.videoWidth || 0,
+          vid?.videoHeight || 0
+        );
+        if (bounds.maxX > 1 || bounds.maxY > 1) {
+          g.mode = 'zoom-pan';
+        }
+      }
+
+      if (g.mode === 'pending') {
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+        if (Math.abs(dx) >= Math.abs(dy) * 1.15 && duration > 0) {
+          g.mode = 'h-scrub';
+          setControlsVisible(true);
+          setIsScrubbing(true);
+        } else if (!isFullscreen) {
+          if (dy < -12) {
+            // Swipe up on stage -> YouTube-style zoom into fullscreen
+            g.mode = 'v-fullscreen-enter';
+          } else if (dy > 12) {
+            if (isLandscape && sheetScrollRef.current && g.startScrollTop > 2) {
+              g.mode = 'v-scroll';
+            } else {
+              g.mode = 'v-minimize';
+            }
+          } else {
+            stageGestureRef.current = null;
+            return;
+          }
+        } else {
+          if (dy > 12 && !g.onLyricsScroll && !(isAudio && showFullscreenLyrics)) {
+            // Swipe down in fullscreen -> YouTube-style drag video down before exiting fullscreen
+            g.mode = 'v-fullscreen-exit';
+          } else {
+            stageGestureRef.current = null;
+            return;
+          }
+        }
       }
     }
 
-    if (g.mode === 'h-scrub' && duration > 0) {
+    if (g.mode === 'zoom-pan') {
+      const vid = videoRef.current;
+      const bounds = computeVideoPanBounds(
+        g.rect.width,
+        g.rect.height,
+        videoZoomRef.current.scale,
+        vid?.videoWidth || 0,
+        vid?.videoHeight || 0
+      );
+      const clamped = clampVideoPan(g.startZoomTx + dx, g.startZoomTy + dy, bounds, {
+        rubberBand: 0.22,
+      });
+      const nextZoom: VideoZoomTransform = {
+        scale: videoZoomRef.current.scale,
+        tx: clamped.tx,
+        ty: clamped.ty,
+      };
+      videoZoomRef.current = nextZoom;
+      onVideoZoomChange?.(nextZoom, false);
+    } else if (g.mode === 'h-scrub' && duration > 0) {
       const spanSecs = Math.min(duration, Math.max(45, Math.min(180, duration * 0.45)));
       const deltaSecs = (dx / Math.max(180, g.rect.width)) * spanSecs;
       const target = Math.max(0, Math.min(duration, g.startTime + deltaSecs));
@@ -705,13 +1158,151 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       g.lastT = now;
       dragReturnAnimRef.current?.stop();
       dragY.set(Math.max(0, dy));
+    } else if (g.mode === 'v-fullscreen-enter') {
+      const now = performance.now();
+      const dt = Math.max(8, now - g.lastT);
+      const instantVy = ((e.clientY - g.lastY) / dt) * 1000;
+      g.vy = g.vy * 0.4 + instantVy * 0.6;
+      g.lastY = e.clientY;
+      g.lastT = now;
+      const visual = computeFullscreenSwipeEnterVisual(dy);
+      if (isAudio) {
+        if (audioStageArtRef.current) {
+          audioStageArtRef.current.style.transition = '';
+          audioStageArtRef.current.style.transform = `translate3d(0px, ${visual.translateY.toFixed(1)}px, 0) scale(${visual.scale.toFixed(4)})`;
+        }
+      } else {
+        onFullscreenGestureChange?.({
+          mode: 'enter',
+          translateY: visual.translateY,
+          scale: visual.scale,
+          backdropOpacity: visual.backdropOpacity,
+          borderRadius: 0,
+          animate: false,
+        });
+      }
+      if (stageControlsWrapRef.current) {
+        stageControlsWrapRef.current.style.transition = '';
+        stageControlsWrapRef.current.style.opacity = String(
+          Math.max(0, 1 - visual.progress * 1.8)
+        );
+      }
+    } else if (g.mode === 'v-fullscreen-exit') {
+      const now = performance.now();
+      const dt = Math.max(8, now - g.lastT);
+      const instantVy = ((e.clientY - g.lastY) / dt) * 1000;
+      g.vy = g.vy * 0.4 + instantVy * 0.6;
+      g.lastY = e.clientY;
+      g.lastT = now;
+      const visual = computeFullscreenSwipeExitVisual(dy, window.innerHeight || 800);
+      if (isAudio) {
+        if (audioFsContentRef.current) {
+          audioFsContentRef.current.style.transition = '';
+          audioFsContentRef.current.style.transform = `translate3d(0px, ${visual.translateY.toFixed(1)}px, 0) scale(${visual.scale.toFixed(4)})`;
+        }
+        if (fsContainerRef.current) {
+          fsContainerRef.current.style.transition = '';
+          fsContainerRef.current.style.backgroundColor = `rgba(11, 13, 20, ${visual.backdropOpacity.toFixed(3)})`;
+        }
+      } else {
+        onFullscreenGestureChange?.({
+          mode: 'exit',
+          translateY: visual.translateY,
+          scale: visual.scale,
+          backdropOpacity: visual.backdropOpacity,
+          borderRadius: visual.borderRadius,
+          animate: false,
+        });
+      }
+      const chromeOpacity = String(Math.max(0, 1 - visual.progress * 3));
+      if (fsTopBarWrapRef.current) {
+        fsTopBarWrapRef.current.style.transition = '';
+        fsTopBarWrapRef.current.style.opacity = chromeOpacity;
+      }
+      if (fsBottomControlsWrapRef.current) {
+        fsBottomControlsWrapRef.current.style.transition = '';
+        fsBottomControlsWrapRef.current.style.opacity = chromeOpacity;
+      }
     }
   };
 
   const handleStagePointerEnd = (e: React.PointerEvent) => {
+    activePointersRef.current.delete(e.pointerId);
+
+    // Finalize video pinch zoom when fewer than 2 fingers remain (settle scale & strictly clamp pan bounds)
+    if (pinchStateRef.current && activePointersRef.current.size < 2) {
+      const ps = pinchStateRef.current;
+      const cur = videoZoomRef.current;
+      const settledScale = settleVideoZoomScale(cur.scale);
+      let settledZoom: VideoZoomTransform;
+      if (settledScale <= 1.001) {
+        settledZoom = IDENTITY_ZOOM;
+      } else {
+        const vid = videoRef.current;
+        const bounds = computeVideoPanBounds(
+          ps.rect.width,
+          ps.rect.height,
+          settledScale,
+          vid?.videoWidth || 0,
+          vid?.videoHeight || 0
+        );
+        const clamped = clampVideoPan(cur.tx, cur.ty, bounds, { rubberBand: 0 });
+        settledZoom = { scale: settledScale, tx: clamped.tx, ty: clamped.ty };
+      }
+      videoZoomRef.current = settledZoom;
+      onVideoZoomChange?.(settledZoom, true);
+      setZoomHud(settledZoom.scale);
+      if (zoomHudTimerRef.current !== null) {
+        window.clearTimeout(zoomHudTimerRef.current);
+      }
+      zoomHudTimerRef.current = window.setTimeout(() => {
+        zoomHudTimerRef.current = null;
+        setZoomHud(null);
+      }, 900);
+      pinchStateRef.current = null;
+    }
+
+    const wasPinchBlocked = pinchBlockUntilAllUpRef.current;
+    if (activePointersRef.current.size === 0) {
+      pinchBlockUntilAllUpRef.current = false;
+    }
+
     const g = stageGestureRef.current;
-    if (!g || g.pointerId !== e.pointerId) return;
+    if (!g || g.pointerId !== e.pointerId) {
+      if (activePointersRef.current.size === 0) {
+        stopHold2x();
+      }
+      return;
+    }
     stageGestureRef.current = null;
+
+    const wasHold2x = g.mode === 'hold-2x' || hold2xActiveRef.current;
+    stopHold2x();
+
+    if (wasPinchBlocked || wasHold2x) {
+      return;
+    }
+
+    if (g.mode === 'zoom-pan') {
+      const cur = videoZoomRef.current;
+      const vid = videoRef.current;
+      const bounds = computeVideoPanBounds(
+        g.rect.width,
+        g.rect.height,
+        cur.scale,
+        vid?.videoWidth || 0,
+        vid?.videoHeight || 0
+      );
+      const clamped = clampVideoPan(cur.tx, cur.ty, bounds, { rubberBand: 0 });
+      const needsSnap =
+        Math.abs(clamped.tx - cur.tx) > 0.5 || Math.abs(clamped.ty - cur.ty) > 0.5;
+      const settled: VideoZoomTransform = { scale: cur.scale, tx: clamped.tx, ty: clamped.ty };
+      videoZoomRef.current = settled;
+      if (needsSnap) {
+        onVideoZoomChange?.(settled, true);
+      }
+      return;
+    }
 
     if (g.mode === 'h-scrub') {
       setIsScrubbing(false);
@@ -726,6 +1317,55 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
     if (g.mode === 'v-scroll') {
       measureStage();
+      return;
+    }
+
+    if (g.mode === 'v-fullscreen-enter') {
+      const dy = e.clientY - g.startY;
+      const vy = performance.now() - g.lastT > 80 ? 0 : g.vy;
+      if (shouldEnterFullscreenFromSwipe(dy, vy)) {
+        setFullscreenMode(true);
+      } else {
+        resetAllFullscreenGestureVisuals(true);
+      }
+      return;
+    }
+
+    if (g.mode === 'v-fullscreen-exit') {
+      const dy = e.clientY - g.startY;
+      const vy = performance.now() - g.lastT > 80 ? 0 : g.vy;
+      if (shouldExitFullscreenFromSwipe(dy, vy)) {
+        const visual = computeFullscreenSwipeExitVisual(dy, window.innerHeight || 800);
+        const commitY = visual.translateY + 64;
+        const commitScale = Math.max(0.74, visual.scale - 0.06);
+        if (isAudio) {
+          if (audioFsContentRef.current) {
+            audioFsContentRef.current.style.transition =
+              'transform 160ms cubic-bezier(0.23, 1, 0.32, 1)';
+            audioFsContentRef.current.style.transform = `translate3d(0px, ${commitY.toFixed(1)}px, 0) scale(${commitScale.toFixed(4)})`;
+          }
+          if (fsContainerRef.current) {
+            fsContainerRef.current.style.transition =
+              'background-color 160ms cubic-bezier(0.23, 1, 0.32, 1)';
+            fsContainerRef.current.style.backgroundColor = 'rgba(11, 13, 20, 0)';
+          }
+        } else {
+          onFullscreenGestureChange?.({
+            mode: 'exit',
+            translateY: commitY,
+            scale: commitScale,
+            backdropOpacity: 0,
+            borderRadius: 20,
+            animate: true,
+          });
+        }
+        fsExitCommitTimerRef.current = window.setTimeout(() => {
+          fsExitCommitTimerRef.current = null;
+          setFullscreenMode(false);
+        }, 160);
+      } else {
+        resetAllFullscreenGestureVisuals(true);
+      }
       return;
     }
 
@@ -813,8 +1453,13 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
+        style={
+          fullscreenMode
+            ? { paddingBottom: 'max(12px, var(--safe-bottom))' }
+            : undefined
+        }
         className={`pointer-events-auto ${
-          fullscreenMode ? 'px-4 pb-3 pt-6' : 'px-3 pb-2 pt-5'
+          fullscreenMode ? 'px-4 pt-6' : 'px-3 pb-2 pt-5'
         } bg-gradient-to-t from-black/85 via-black/45 to-transparent space-y-1.5`}
       >
         {/* Smooth scrubber inside stage (uses theme accent color!) */}
@@ -833,7 +1478,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             <button
               type="button"
               onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
+              aria-label={isPlaying ? t.common.pause : t.common.play}
               style={{ color: '#ffffff', backgroundColor: 'var(--accent-pink)' }}
               className={`${btnH} ${iconBtnW} rounded-lg text-white flex items-center justify-center shadow-lg active:scale-90 flex-shrink-0`}
             >
@@ -849,7 +1494,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                 <button
                   type="button"
                   onClick={onPrevious}
-                  aria-label="Previous track"
+                  aria-label={t.common.previous}
                   style={{ color: '#ffffff' }}
                   className={`${btnH} ${iconBtnW} rounded-lg bg-white/10 border border-white/10 text-white flex items-center justify-center active:scale-90 flex-shrink-0`}
                 >
@@ -858,7 +1503,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                 <button
                   type="button"
                   onClick={onNext}
-                  aria-label="Next track"
+                  aria-label={t.common.next}
                   style={{ color: '#ffffff' }}
                   className={`${btnH} ${iconBtnW} rounded-lg bg-white/10 border border-white/10 text-white flex items-center justify-center active:scale-90 flex-shrink-0`}
                 >
@@ -904,7 +1549,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               <button
                 type="button"
                 onClick={handleToggleCc}
-                aria-label="Subtitles / CC"
+                aria-label={t.player.subtitlesMenuLabel}
                 style={{ color: activeSubLang ? undefined : '#ffffff' }}
                 className={`${btnH} px-2.5 rounded-lg border flex items-center justify-center gap-1 text-xs font-semibold active:scale-95 transition-colors ${
                   activeSubLang
@@ -944,7 +1589,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             <button
               type="button"
               onClick={toggleFullscreen}
-              aria-label={fullscreenMode ? 'Exit fullscreen' : 'Fullscreen'}
+              aria-label={fullscreenMode ? t.player.exitFullscreenLabel : t.player.fullscreenLabel}
               style={{ color: '#ffffff' }}
               className={`${btnH} ${iconBtnW} rounded-lg bg-black/45 border border-white/15 text-white flex items-center justify-center active:scale-95`}
             >
@@ -984,7 +1629,9 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             isFs ? 'inset-x-4 top-16 px-3.5 py-2.5' : 'inset-x-3 top-3 px-3 py-2'
           } z-30 flex items-center justify-between gap-2 rounded-xl bg-black/85 border border-white/15 text-xs text-white shadow-xl touch-pan-y cursor-grab active:cursor-grabbing`}
         >
-          <span className="truncate">Resume from {formatDuration(resumePromptTime)}?</span>
+          <span className="truncate">
+            {t.player.resumePromptQuestion(formatDuration(resumePromptTime))}
+          </span>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
@@ -994,7 +1641,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               }}
               className={`${isFs ? 'px-3 py-1.5' : 'px-2.5 py-1'} rounded-lg bg-white/15 text-white active:scale-95`}
             >
-              Start over
+              {t.player.resumeStartOver}
             </button>
             <button
               type="button"
@@ -1004,7 +1651,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               }}
               className={`${isFs ? 'px-3 py-1.5' : 'px-2.5 py-1'} rounded-lg bg-rose-500 font-semibold text-white active:scale-95`}
             >
-              Continue
+              {t.player.resumeContinue}
             </button>
           </div>
         </m.div>
@@ -1042,7 +1689,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
           <button
             type="button"
             onClick={onMinimize}
-            aria-label="Minimize player"
+            aria-label={t.player.minimizeTitle}
             className="w-10 h-10 -ml-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] active:bg-white/[0.08]"
           >
             <ChevronDown className="w-6 h-6" />
@@ -1053,7 +1700,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
           <button
             type="button"
             onClick={onShare}
-            aria-label="Share"
+            aria-label={t.common.share}
             className="w-10 h-10 -mr-2 flex items-center justify-center rounded-xl text-[var(--text-secondary)] active:bg-white/[0.08]"
           >
             <Share2 className="w-5 h-5" />
@@ -1075,7 +1722,10 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             }`}
           >
             {isAudio && (
-              <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-rose-950/40 via-[var(--bg-card)] to-black">
+              <div
+                ref={audioStageArtRef}
+                className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-rose-950/40 via-[var(--bg-card)] to-black origin-center"
+              >
                 {task.thumbnail ? (
                   <img
                     src={task.thumbnail}
@@ -1094,7 +1744,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             <div>
               <h2 className="text-base font-bold leading-snug line-clamp-2">{task.title}</h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-                {task.channel || (isAudio ? 'Audio' : 'Video')}
+                {task.channel || (isAudio ? t.library.typeAudio : t.library.typeVideo)}
               </p>
             </div>
 
@@ -1102,7 +1752,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               <button
                 type="button"
                 onClick={onToggleShuffle}
-                aria-label="Shuffle"
+                aria-label={t.player.shuffleTitle}
                 className={`w-11 h-11 flex items-center justify-center rounded-xl active:scale-90 ${
                   isShuffle ? 'text-rose-400 bg-rose-500/10' : 'text-[var(--text-secondary)]'
                 }`}
@@ -1114,7 +1764,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                 type="button"
                 disabled={!hasNavigation}
                 onClick={onPrevious}
-                aria-label="Previous track"
+                aria-label={t.common.previous}
                 className="w-11 h-11 flex items-center justify-center rounded-xl disabled:opacity-30 active:scale-90"
               >
                 <SkipBack className="w-5 h-5" />
@@ -1124,7 +1774,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                 type="button"
                 disabled={!hasNavigation}
                 onClick={onNext}
-                aria-label="Next track"
+                aria-label={t.common.next}
                 className="w-11 h-11 flex items-center justify-center rounded-xl disabled:opacity-30 active:scale-90"
               >
                 <SkipForward className="w-5 h-5" />
@@ -1133,7 +1783,13 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               <button
                 type="button"
                 onClick={onCycleRepeat}
-                aria-label="Repeat"
+                aria-label={
+                  repeatMode === 'off'
+                    ? t.player.repeatOffTitle
+                    : repeatMode === 'all'
+                      ? t.player.repeatAllTitle
+                      : t.player.repeatOneTitle
+                }
                 className={`w-11 h-11 flex items-center justify-center rounded-xl active:scale-90 ${
                   repeatMode !== 'off'
                     ? 'text-rose-400 bg-rose-500/10'
@@ -1159,12 +1815,12 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                   options={[
                     {
                       value: 'upnext',
-                      label: `Up Next (${playlist.length})`,
+                      label: t.player.upNext(playlist.length),
                       icon: <ListMusic className="w-3.5 h-3.5" />,
                     },
                     {
                       value: 'lyrics',
-                      label: t.player.lyricsTitle ?? 'Lyrics',
+                      label: t.player.lyricsTitle,
                       icon: <Mic2 className="w-3.5 h-3.5" />,
                     },
                   ]}
@@ -1177,7 +1833,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/15 text-rose-400"
                   >
                     <ListMusic className="w-3.5 h-3.5" />
-                    <span>Up Next ({playlist.length})</span>
+                    <span>{t.player.upNext(playlist.length)}</span>
                   </button>
                 </div>
               )}
@@ -1230,7 +1886,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                             {item.title}
                           </div>
                           <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                            {item.channel || item.format}
+                            {item.channel || (item.format === 'audio' ? t.library.typeAudio : t.library.typeVideo)}
                           </div>
                         </div>
                       </button>
@@ -1242,7 +1898,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                   key="tab-lyrics"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
+                  exit={{ opacity: 0, transition: { duration: isAudio ? 0.14 : 0 } }}
                   transition={{ duration: 0.14 }}
                   className="h-full relative overflow-hidden"
                 >
@@ -1341,11 +1997,44 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               </div>
             )}
 
+            <AnimatePresence>
+              {isHold2x && (
+                <m.div
+                  key="hold-2x-pill-mini"
+                  initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                  transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                  className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-black/80 border border-white/20 text-white text-xs font-bold flex items-center gap-1 shadow-xl"
+                >
+                  <span>{Math.max(2, playbackRate)}x</span>
+                  <ChevronsRight className="w-3.5 h-3.5 text-rose-300" />
+                </m.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {zoomHud !== null && !isAudio && (
+                <m.div
+                  key="zoom-pill-mini"
+                  initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                  transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                  className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-black/80 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xl"
+                >
+                  <ZoomIn className="w-3.5 h-3.5 text-rose-300" />
+                  <span className="font-mono">{zoomHud <= 1.01 ? '1.0x' : `${zoomHud.toFixed(1)}x`}</span>
+                </m.div>
+              )}
+            </AnimatePresence>
+
             {renderResumePrompt(false)}
 
             <AnimatePresence>
               {controlsVisible && (
                 <m.div
+                  ref={stageControlsWrapRef}
                   key="stage-bottom-controls"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -1367,9 +2056,9 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             <m.div
               key="player-fullscreen-overlay"
               ref={fsContainerRef}
-              initial={{ opacity: 0, scale: 0.97 }}
+              initial={isAudio ? { opacity: 0, scale: 0.92 } : { opacity: 0 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.985 }}
+              exit={isAudio ? { opacity: 0, scale: 0.95 } : { opacity: 0 }}
               transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
               onPointerDown={handleStagePointerDown}
               onPointerMove={handleStagePointerMove}
@@ -1397,7 +2086,10 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                   </Suspense>
                 </div>
               ) : isAudio ? (
-                <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden">
+                <div
+                  ref={audioFsContentRef}
+                  className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden origin-center"
+                >
                   {task.thumbnail ? (
                     <>
                       <div
@@ -1473,20 +2165,56 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               )}
 
               <AnimatePresence>
+                {isHold2x && (
+                  <m.div
+                    key="hold-2x-pill-fs"
+                    initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                    transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                    className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[69] px-3.5 py-1.5 rounded-full bg-black/80 border border-white/20 text-white text-xs font-bold flex items-center gap-1 shadow-2xl"
+                  >
+                    <span>{Math.max(2, playbackRate)}x</span>
+                    <ChevronsRight className="w-3.5 h-3.5 text-rose-300" />
+                  </m.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
+                {zoomHud !== null && !isAudio && (
+                  <m.div
+                    key="zoom-pill-fs"
+                    initial={{ opacity: 0, y: -6, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                    transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+                    className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-[69] px-3.5 py-1.5 rounded-full bg-black/80 border border-white/20 text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xl"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5 text-rose-300" />
+                    <span className="font-mono">{zoomHud <= 1.01 ? '1.0x' : `${zoomHud.toFixed(1)}x`}</span>
+                  </m.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
                 {controlsVisible && (
                   <m.div
+                    ref={fsTopBarWrapRef}
                     key="fs-top-bar"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                    className={`pointer-events-none absolute top-0 inset-x-0 z-10 flex items-center justify-between gap-3 px-4 pt-3 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-white ${
+                    style={{ paddingTop: 'max(12px, var(--safe-top))' }}
+                    className={`pointer-events-none absolute top-0 inset-x-0 z-10 flex items-center justify-between gap-3 px-4 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-white ${
                       isAudio && showFullscreenLyrics ? 'pr-48' : ''
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-white truncate">{task.title}</p>
-                      <p className="text-[11px] text-white/75 truncate">{task.channel || 'Video'}</p>
+                      <p className="text-[11px] text-white/75 truncate">
+                        {task.channel || (isAudio ? t.library.typeAudio : t.library.typeVideo)}
+                      </p>
                     </div>
                   </m.div>
                 )}
@@ -1495,8 +2223,35 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               {renderResumePrompt(true)}
 
               <AnimatePresence>
+                {showRotateSuggestion && !isAudio && (
+                  <m.button
+                    key="fs-os-rotate-suggestion"
+                    type="button"
+                    initial={{ opacity: 0, scale: 0.85, y: controlsVisible ? -76 : 0 }}
+                    animate={{ opacity: 1, scale: 1, y: controlsVisible ? -76 : 0 }}
+                    exit={{ opacity: 0, scale: 0.85 }}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowRotateSuggestion(false);
+                      PlatformService.setNativeFullscreen(true, false, 'auto');
+                    }}
+                    aria-label={t.player.fullscreenLabel}
+                    style={{
+                      bottom: 'calc(max(12px, var(--safe-bottom)) + 16px)',
+                    }}
+                    className="pointer-events-auto fixed right-4 z-[70] w-11 h-11 rounded-full bg-black/80 border border-white/25 text-white flex items-center justify-center shadow-2xl active:scale-90"
+                  >
+                    <RotateCw className="w-5 h-5" />
+                  </m.button>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence>
                 {controlsVisible && (
                   <m.div
+                    ref={fsBottomControlsWrapRef}
                     key="fs-bottom-controls"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}

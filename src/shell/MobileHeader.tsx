@@ -33,7 +33,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
         <button
           type="button"
           onClick={onOpenDrawer}
-          aria-label="Menu"
+          aria-label={t.sidebar.menu}
           className="w-11 h-11 -ml-2 flex items-center justify-center rounded-xl text-[var(--text-primary)] active:scale-95 active:bg-white/[0.08] transition-transform"
         >
           <Menu className="w-5 h-5" />

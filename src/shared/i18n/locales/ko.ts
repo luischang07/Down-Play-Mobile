@@ -10,6 +10,11 @@ export const ko: TranslationSchema = {
     pickFolderTitle: '다운로드 폴더 선택',
     previous: '이전',
     next: '다음',
+    pause: '일시정지',
+    share: '공유',
+    allow: '허용',
+    expand: '펼치기',
+    collapse: '접기',
   },
   app: {
     downloadComplete: '다운로드가 완료되어 저장되었습니다!',
@@ -22,6 +27,10 @@ export const ko: TranslationSchema = {
     addedToQueue: '다운로드 대기열에 추가되었습니다.',
     clearedCompleted: '완료된 다운로드가 목록에서 제거되었습니다.',
     clearedCancelled: '취소된 다운로드가 목록에서 제거되었습니다.',
+    pressBackAgainToExit: '종료하려면 뒤로 가기를 한 번 더 누르세요',
+    openFolderError: '폴더를 열 수 없습니다',
+    playerClosed: '플레이어가 닫혔습니다',
+    clearAllToasts: (count) => `모두 지우기 (${count})`,
   },
   navbar: {
     minimize: '최소화',
@@ -42,6 +51,8 @@ export const ko: TranslationSchema = {
     engineQuality: '최대 4K UHD',
     ffmpegReady: 'FFmpeg 준비됨',
     ffmpegMissing: 'FFmpeg 없음',
+    menu: '메뉴',
+    closeDrawer: '메뉴 닫기',
   },
   analyzer: {
     inputPlaceholder: '동영상 또는 음악 링크를 여기에 붙여넣으세요...',
@@ -99,6 +110,12 @@ export const ko: TranslationSchema = {
     batchDropHint: '여러 링크를 붙여넣거나 .txt URL 목록을 여기에 놓으세요.',
     batchAddedToast: (count) => `${count}개의 링크가 대기열에 추가되었습니다.`,
     importPlaylistButton: '재생목록 가져오기',
+    recentLabel: '최근',
+    analyzeTitle: '분석',
+    trimHours: '시간',
+    trimMinutes: '분',
+    trimSeconds: '초',
+    trimMilliseconds: '밀리초',
   },
   queue: {
     speedLabel: '속도',
@@ -136,6 +153,7 @@ export const ko: TranslationSchema = {
     moveToTopTitle: '맨 위로 이동',
     moveUpTitle: '위로 이동',
     moveDownTitle: '아래로 이동',
+    searchPlaceholder: '대기열 필터링...',
   },
   library: {
     searchPlaceholder: '라이브러리 검색...',
@@ -209,6 +227,10 @@ export const ko: TranslationSchema = {
     editOrderReverse: '반전',
     editOrderMoveUp: '위로',
     editOrderMoveDown: '아래로',
+    deleteConfirmHeading: '삭제 확인',
+    deleteConfirmPermanentBody: '이 작업은 선택한 항목을 영구적으로 삭제합니다.',
+    storagePermissionBanner: 'Down-Play가 Music/Down-Play 및 Movies/Down-Play를 스캔할 수 있도록 미디어 접근을 허용하세요.',
+    editOrderPositionTitle: '탭하여 위치 편집',
   },
   mediaModal: {
     closeTitle: '닫기 (Esc)',
@@ -285,6 +307,11 @@ export const ko: TranslationSchema = {
     subFontOpacity: '글자 불투명도',
     subReset: '초기화',
     qualityAuto: '자동',
+    upNext: (count) => `다음 재생 (${count})`,
+    minimizeTitle: '플레이어 최소화',
+    closeTitle: '플레이어 닫기',
+    fullscreenLabel: '전체 화면',
+    exitFullscreenLabel: '전체 화면 종료',
     subValueLabels: {
       white: '흰색',
       yellow: '노란색',
@@ -373,6 +400,7 @@ export const ko: TranslationSchema = {
     engineUpdatedToast: '엔진이 업데이트되었습니다.',
     engineUpdateErrorToast: 'yt-dlp를 업데이트할 수 없습니다.',
     autoSavedHint: '변경 사항이 자동으로 저장됩니다',
+    internalStorageLabel: '내부 저장소',
   },
   about: {
     version: (version) => `버전 ${version}`,

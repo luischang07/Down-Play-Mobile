@@ -31,8 +31,24 @@ object ProviderNavigationPolicy {
         "accounts.youtube.com",
         "myaccount.google.com",
         "consent.google.com",
-        "consent.youtube.com"
+        "consent.youtube.com",
+        "www.google.com",
+        "ogs.google.com",
+        "gds.google.com"
     )
+
+    private val REGIONAL_GOOGLE_TLD_RE = Regex("^[a-z]{2,3}(\\.[a-z]{2})?$")
+
+    private fun isGoogleAuthHost(host: String): Boolean {
+        if (host in GOOGLE_AUTH_HOSTS) return true
+        // Regional Google account/SetSID cookie sync endpoints (e.g. accounts.google.com.mx, accounts.google.es)
+        val suffix = when {
+            host.startsWith("accounts.google.") -> host.removePrefix("accounts.google.")
+            host.startsWith("consent.google.") -> host.removePrefix("consent.google.")
+            else -> return false
+        }
+        return REGIONAL_GOOGLE_TLD_RE.matches(suffix)
+    }
 
     private val FACEBOOK_AUTH_HOSTS = setOf(
         "m.facebook.com",
@@ -93,7 +109,7 @@ object ProviderNavigationPolicy {
 
     private fun isYouTubeOrGoogleAuthHost(host: String): Boolean {
         return host in YOUTUBE_HOSTS ||
-            host in GOOGLE_AUTH_HOSTS ||
+            isGoogleAuthHost(host) ||
             host.endsWith(".youtube.com")
     }
 
@@ -101,7 +117,7 @@ object ProviderNavigationPolicy {
         return host == "open.spotify.com" ||
             host == "accounts.spotify.com" ||
             host.endsWith(".spotify.com") ||
-            host in GOOGLE_AUTH_HOSTS ||
+            isGoogleAuthHost(host) ||
             host == "appleid.apple.com" ||
             host in FACEBOOK_AUTH_HOSTS
     }

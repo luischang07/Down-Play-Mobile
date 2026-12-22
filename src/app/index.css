@@ -678,7 +678,6 @@ button:not(:disabled):not([data-hold-confirm]):not([data-motion-button="true"]):
     animation: skeletonFadeOut 150ms ease-out forwards !important;
     clip-path: none !important;
   }
-  .marquee-track,
   .shimmer-bar::after,
   .skeleton-box::after,
   .eq-bar-1,
@@ -690,9 +689,6 @@ button:not(:disabled):not([data-hold-confirm]):not([data-motion-button="true"]):
   .animate-pulse,
   .search-bar-arrival-pulse {
     animation: none !important;
-  }
-  .marquee-track {
-    transform: translate3d(0, 0, 0) !important;
   }
 }
 

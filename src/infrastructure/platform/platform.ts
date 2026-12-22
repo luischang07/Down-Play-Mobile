@@ -632,9 +632,30 @@ export class PlatformService {
     };
   }
 
-  public static async setNativeFullscreen(enabled: boolean, landscape = true): Promise<void> {
+  public static subscribeRotateSuggestion(onChanged: (visible: boolean) => void): () => void {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ visible?: boolean }>).detail;
+      if (detail && typeof detail.visible === 'boolean') {
+        onChanged(detail.visible);
+      }
+    };
+    window.addEventListener('downplay:rotate-suggestion', handler);
+    return () => {
+      window.removeEventListener('downplay:rotate-suggestion', handler);
+    };
+  }
+
+  public static async setNativeFullscreen(
+    enabled: boolean,
+    landscape = true,
+    orientation?: 'landscape' | 'portrait' | 'auto'
+  ): Promise<void> {
     if (!isTauri()) return;
-    await invoke('plugin:downplay|set_fullscreen', { enabled, landscape }).catch(() => {});
+    await invoke('plugin:downplay|set_fullscreen', {
+      enabled,
+      landscape,
+      ...(orientation ? { orientation } : {}),
+    }).catch(() => {});
   }
 
   public static async exitApp(): Promise<void> {

@@ -76,8 +76,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
   onEnterPip,
   buttonClassName = ''
 }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const lastBackdropCloseOnBtnAtRef = useRef<number>(0);
   const prevDepthRef = useRef<number>(0);
   const currDepth = settingsViewDepth(settingsView);
   const slideDir = currDepth >= prevDepthRef.current ? 1 : -1;
@@ -134,7 +135,11 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => setSettingsView((v) => (v === null ? 'main' : null))}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (performance.now() - lastBackdropCloseOnBtnAtRef.current < 350) return;
+          setSettingsView((v) => (v === null ? 'main' : null));
+        }}
         style={{ color: '#ffffff' }}
         className={`h-9 w-9 rounded-lg flex items-center justify-center transition-[background-color,color,border-color] duration-150 border ${
           settingsView !== null
@@ -152,7 +157,18 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
           {settingsView !== null && (
             <div
               onPointerDown={(e) => {
+                e.preventDefault();
                 e.stopPropagation();
+                const btnRect = buttonRef.current?.getBoundingClientRect();
+                if (
+                  btnRect &&
+                  e.clientX >= btnRect.left &&
+                  e.clientX <= btnRect.right &&
+                  e.clientY >= btnRect.top &&
+                  e.clientY <= btnRect.bottom
+                ) {
+                  lastBackdropCloseOnBtnAtRef.current = performance.now();
+                }
                 setSettingsView(null);
               }}
               onClick={(e) => {
@@ -216,7 +232,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                   </span>
                   <span className="flex items-center gap-1 text-slate-300">
                     <span className="truncate max-w-[100px]">
-                      {selectedSubLang ? formatSubtitleLangLabel(selectedSubLang) : t.player.ccOff}
+                      {selectedSubLang ? formatSubtitleLangLabel(selectedSubLang, language) : t.player.ccOff}
                     </span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </span>
@@ -255,7 +271,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                 >
                   <span className="flex items-center gap-2.5 font-medium">
                     <PictureInPicture2 className="w-4 h-4 text-slate-300" />
-                    <span>{t.player.pipTitle || 'Picture-in-Picture'}</span>
+                    <span>{t.player.pipLabel}</span>
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
                 </button>
@@ -308,7 +324,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                       className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-white/10 transition-colors text-left"
                     >
                       <Check className={`w-3.5 h-3.5 ${selectedSubLang === sub.lang ? 'opacity-100 text-rose-400' : 'opacity-0'}`} />
-                      <span>{formatSubtitleLangLabel(sub.lang)}</span>
+                      <span>{formatSubtitleLangLabel(sub.lang, language)}</span>
                     </button>
                   ))
                 )}

@@ -12,7 +12,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.util.Rational
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -99,6 +102,7 @@ class PathArg {
 class FullscreenArgs {
     var enabled: Boolean = false
     var landscape: Boolean = true
+    var orientation: String? = null
 }
 
 @InvokeArg
@@ -182,8 +186,19 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             dispatchWebEvent("pip-mode-changed", "{active:$active}")
         }
 
+        fun notifyRotateSuggestion(visible: Boolean) {
+            dispatchWebEvent("rotate-suggestion", "{visible:$visible}")
+        }
+
         fun keepWebViewAliveInBackground() {
             val wv = hostWebView?.get() ?: return
+            // Resume synchronously when already on main thread so Chromium doesn't cut video audio for a frame
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                runCatching {
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
+            }
             wv.post {
                 runCatching {
                     wv.onResume()
@@ -226,6 +241,85 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var pendingFolderInvoke: Invoke? = null
 
+    private var fsOrientationListener: OrientationEventListener? = null
+
+    @Volatile
+    private var rotateSuggestionShown: Boolean = false
+
+    private fun stopFsOrientationListener() {
+        fsOrientationListener?.disable()
+        fsOrientationListener = null
+        if (rotateSuggestionShown) {
+            rotateSuggestionShown = false
+            notifyRotateSuggestion(false)
+        }
+    }
+
+    private fun startLandscapeReleaseSensor() {
+        stopFsOrientationListener()
+        var landscapeHeldSinceMs = 0L
+        var portraitHeldSinceMs = 0L
+        var sawNonPortrait = false
+
+        val listener = object : OrientationEventListener(activity) {
+            override fun onOrientationChanged(degrees: Int) {
+                if (degrees == ORIENTATION_UNKNOWN) return
+                val now = System.currentTimeMillis()
+                val autoRotateOn = runCatching {
+                    Settings.System.getInt(
+                        activity.contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION,
+                        0
+                    ) == 1
+                }.getOrDefault(false)
+
+                val isPhysicallyLandscape = (degrees in 55..125) || (degrees in 235..305)
+                val isPhysicallyPortrait = (degrees in 0..30) || (degrees in 330..360)
+
+                if (isPhysicallyLandscape) {
+                    portraitHeldSinceMs = 0L
+                    if (rotateSuggestionShown) {
+                        rotateSuggestionShown = false
+                        notifyRotateSuggestion(false)
+                    }
+                    if (landscapeHeldSinceMs == 0L) {
+                        landscapeHeldSinceMs = now
+                    } else if (now - landscapeHeldSinceMs >= 200L) {
+                        sawNonPortrait = true
+                        if (autoRotateOn) {
+                            // Auto-rotate is ON and phone is sideways: unlock to FULL_USER so turning upright rotates to vertical fullscreen
+                            stopFsOrientationListener()
+                            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                        }
+                    }
+                } else if (isPhysicallyPortrait) {
+                    landscapeHeldSinceMs = 0L
+                    if (!autoRotateOn && sawNonPortrait) {
+                        if (portraitHeldSinceMs == 0L) {
+                            portraitHeldSinceMs = now
+                        } else if (now - portraitHeldSinceMs >= 250L && !rotateSuggestionShown) {
+                            // Auto-rotate is OFF: ask before rotating to vertical (never auto-rotate uninvited)
+                            rotateSuggestionShown = true
+                            notifyRotateSuggestion(true)
+                        }
+                    } else {
+                        portraitHeldSinceMs = 0L
+                    }
+                } else {
+                    if (degrees in 45..315) {
+                        sawNonPortrait = true
+                    }
+                    landscapeHeldSinceMs = 0L
+                    portraitHeldSinceMs = 0L
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) {
+            fsOrientationListener = listener
+            listener.enable()
+        }
+    }
+
     override fun load(webView: WebView) {
         super.load(webView)
         instance = WeakReference(this)
@@ -245,6 +339,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         super.onDestroy(activity)
+        stopFsOrientationListener()
         pendingPermissionInvoke = null
         pendingFolderInvoke = null
         if (instance?.get() === this) {
@@ -511,6 +606,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun updatePlaybackState(invoke: Invoke) {
         val args = invoke.parseArgs(PlaybackStateArgs::class.java)
+        PlaybackService.isActivelyPlaying = args.isPlaying
         val intent = Intent(activity, PlaybackService::class.java).apply {
             action = PlaybackService.ACTION_UPDATE_STATE
             putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
@@ -538,6 +634,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     fun stopPlaybackService(invoke: Invoke) {
         PlaybackService.isActivelyPlaying = false
         PlaybackService.isForegroundRunning = false
+        PlaybackService.playbackActiveListener?.invoke(false)
         runCatching { activity.stopService(Intent(activity, PlaybackService::class.java)) }
         invoke.resolve()
     }
@@ -598,12 +695,44 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = if (args.landscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                val mode = args.orientation?.lowercase() ?: if (args.landscape) "landscape" else "auto"
+                when (mode) {
+                    "portrait" -> {
+                        stopFsOrientationListener()
+                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                    }
+                    "landscape" -> {
+                        val autoRotateOn = runCatching {
+                            Settings.System.getInt(
+                                activity.contentResolver,
+                                Settings.System.ACCELEROMETER_ROTATION,
+                                0
+                            ) == 1
+                        }.getOrDefault(false)
+                        val userRotation = runCatching {
+                            Settings.System.getInt(
+                                activity.contentResolver,
+                                Settings.System.USER_ROTATION,
+                                Surface.ROTATION_0
+                            )
+                        }.getOrDefault(Surface.ROTATION_0)
+                        val lockedInLandscape = !autoRotateOn &&
+                            (userRotation == Surface.ROTATION_90 || userRotation == Surface.ROTATION_270)
+                        if (lockedInLandscape) {
+                            stopFsOrientationListener()
+                            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                        } else {
+                            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                            startLandscapeReleaseSensor()
+                        }
+                    }
+                    else -> {
+                        stopFsOrientationListener()
+                        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                    }
                 }
             } else {
+                stopFsOrientationListener()
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
@@ -749,6 +878,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
                 runCatching {
                     val builder = buildPipParams(lastPipAspectW, lastPipAspectH)
                         .setAutoEnterEnabled(args.enabled)
+                        .setSeamlessResizeEnabled(true)
                     activity.setPictureInPictureParams(builder.build())
                 }
             }

@@ -10,6 +10,11 @@ export const en: TranslationSchema = {
     pickFolderTitle: 'Select downloads folder',
     previous: 'Previous',
     next: 'Next',
+    pause: 'Pause',
+    share: 'Share',
+    allow: 'Allow',
+    expand: 'Expand',
+    collapse: 'Collapse',
   },
   app: {
     downloadComplete: 'Download completed and saved successfully!',
@@ -22,6 +27,10 @@ export const en: TranslationSchema = {
     addedToQueue: 'Added to download queue.',
     clearedCompleted: 'Completed downloads removed from the list.',
     clearedCancelled: 'Cancelled downloads removed from the list.',
+    pressBackAgainToExit: 'Press back again to exit',
+    openFolderError: 'Unable to open folder',
+    playerClosed: 'Player closed',
+    clearAllToasts: (count) => `Clear all (${count})`,
   },
   navbar: {
     minimize: 'Minimize',
@@ -42,6 +51,8 @@ export const en: TranslationSchema = {
     engineQuality: 'Up to 4K UHD',
     ffmpegReady: 'FFmpeg ready',
     ffmpegMissing: 'FFmpeg missing',
+    menu: 'Menu',
+    closeDrawer: 'Close drawer',
   },
   analyzer: {
     inputPlaceholder: 'Paste video or music link here...',
@@ -100,6 +111,12 @@ export const en: TranslationSchema = {
     batchDropHint: 'Paste multiple links or drop a .txt URL list here.',
     batchAddedToast: (count) => `${count} links added to the download queue.`,
     importPlaylistButton: 'Import playlist',
+    recentLabel: 'Recent',
+    analyzeTitle: 'Analyze',
+    trimHours: 'hours',
+    trimMinutes: 'minutes',
+    trimSeconds: 'seconds',
+    trimMilliseconds: 'milliseconds',
   },
   queue: {
     speedLabel: 'Speed',
@@ -137,6 +154,7 @@ export const en: TranslationSchema = {
     moveToTopTitle: 'Move to top of queue',
     moveUpTitle: 'Move up',
     moveDownTitle: 'Move down',
+    searchPlaceholder: 'Filter queue...',
   },
   library: {
     searchPlaceholder: 'Search your library...',
@@ -211,6 +229,10 @@ export const en: TranslationSchema = {
     editOrderReverse: 'Reverse',
     editOrderMoveUp: 'Move up',
     editOrderMoveDown: 'Move down',
+    deleteConfirmHeading: 'Confirm deletion',
+    deleteConfirmPermanentBody: 'This action will permanently delete the selected item.',
+    storagePermissionBanner: 'Allow media access so Down-Play can scan Music/Down-Play and Movies/Down-Play.',
+    editOrderPositionTitle: 'Click to edit position',
   },
   mediaModal: {
     closeTitle: 'Close (Esc)',
@@ -288,6 +310,11 @@ export const en: TranslationSchema = {
     subFontOpacity: 'Font opacity',
     subReset: 'Reset',
     qualityAuto: 'Auto',
+    upNext: (count) => `Up Next (${count})`,
+    minimizeTitle: 'Minimize player',
+    closeTitle: 'Close player',
+    fullscreenLabel: 'Fullscreen',
+    exitFullscreenLabel: 'Exit fullscreen',
     subValueLabels: {
       white: 'White',
       yellow: 'Yellow',
@@ -377,6 +404,7 @@ export const en: TranslationSchema = {
     engineUpdatedToast: 'Engine updated.',
     engineUpdateErrorToast: 'Could not update yt-dlp.',
     autoSavedHint: 'Changes are saved automatically',
+    internalStorageLabel: 'Internal storage',
   },
   about: {
     version: (version) => `Version ${version}`,

@@ -247,6 +247,18 @@ export function formatSubtitleLangLabel(code: string, locale = 'en'): string {
   }
 }
 
+const AUTO_GENERATED_SUFFIX_BY_LANG: Record<string, string> = {
+  en: ' (auto-generated)',
+  es: ' (automático)',
+  zh: '（自动生成）',
+  hi: ' (स्वतः जनित)',
+  ar: ' (تلقائي)',
+  fr: ' (généré automatiquement)',
+  pt: ' (gerado automaticamente)',
+  ko: ' (자동 생성)',
+  ja: '（自動生成）',
+};
+
 export function formatSubtitleLanguageName(code: string, uiLang = 'en'): string {
   const trimmed = code.trim();
   if (!trimmed) return code;
@@ -255,7 +267,8 @@ export function formatSubtitleLanguageName(code: string, uiLang = 'en'): string 
   const origMatch = trimmed.match(/^(.+?)-(orig|auto)$/i);
   if (origMatch) {
     base = origMatch[1];
-    suffix = uiLang.toLowerCase().startsWith('es') ? ' (automático)' : ' (auto-generated)';
+    const langPrefix = uiLang.toLowerCase().split(/[-_]/)[0];
+    suffix = AUTO_GENERATED_SUFFIX_BY_LANG[langPrefix] ?? AUTO_GENERATED_SUFFIX_BY_LANG.en;
   }
   let resolved: string | undefined;
   try {

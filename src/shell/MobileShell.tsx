@@ -9,6 +9,7 @@ import { ActiveTab } from '../shared/types';
 import { PushDrawer } from './PushDrawer';
 import { MobileHeader } from './MobileHeader';
 import { BottomStack } from './BottomStack';
+import { useLanguage } from '../app/providers/LanguageContext';
 
 interface MobileShellProps {
   currentTab: ActiveTab;
@@ -63,6 +64,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   miniPlayerStrip,
   children,
 }) => {
+  const { t } = useLanguage();
   const [drawerWidth, setDrawerWidth] = useState<number>(computeDrawerWidth);
   const [isDragging, setIsDragging] = useState(false);
   const [hideSearchBar, setHideSearchBar] = useState(false);
@@ -280,7 +282,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             role={isDrawerOpen ? 'button' : undefined}
             tabIndex={isDrawerOpen ? 0 : -1}
             aria-hidden={!isDrawerOpen}
-            aria-label={isDrawerOpen ? 'Close drawer' : undefined}
+            aria-label={isDrawerOpen ? t.sidebar.closeDrawer : undefined}
             style={{
               opacity: scrimOpacity,
               pointerEvents: isDrawerOpen ? 'auto' : 'none',

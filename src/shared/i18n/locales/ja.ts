@@ -10,6 +10,11 @@ export const ja: TranslationSchema = {
     pickFolderTitle: 'ダウンロードフォルダを選択',
     previous: '前へ',
     next: '次へ',
+    pause: '一時停止',
+    share: '共有',
+    allow: '許可',
+    expand: '展開',
+    collapse: '折りたたむ',
   },
   app: {
     downloadComplete: 'ダウンロードが完了し、保存されました！',
@@ -22,6 +27,10 @@ export const ja: TranslationSchema = {
     addedToQueue: 'ダウンロードキューに追加しました。',
     clearedCompleted: '完了したダウンロードを一覧から削除しました。',
     clearedCancelled: 'キャンセルされたダウンロードを一覧から削除しました。',
+    pressBackAgainToExit: 'もう一度戻ると終了します',
+    openFolderError: 'フォルダを開けませんでした',
+    playerClosed: 'プレーヤーを閉じました',
+    clearAllToasts: (count) => `すべてクリア (${count})`,
   },
   navbar: {
     minimize: '最小化',
@@ -42,6 +51,8 @@ export const ja: TranslationSchema = {
     engineQuality: '最大 4K UHD',
     ffmpegReady: 'FFmpeg 準備完了',
     ffmpegMissing: 'FFmpeg 未検出',
+    menu: 'メニュー',
+    closeDrawer: 'メニューを閉じる',
   },
   analyzer: {
     inputPlaceholder: '動画または音楽のリンクをここに貼り付け...',
@@ -99,6 +110,12 @@ export const ja: TranslationSchema = {
     batchDropHint: '複数のリンクを貼り付けるか、.txt URL リストをここにドロップしてください。',
     batchAddedToast: (count) => `${count} 件のリンクをキューに追加しました。`,
     importPlaylistButton: 'プレイリストをインポート',
+    recentLabel: '最近',
+    analyzeTitle: '解析',
+    trimHours: '時間',
+    trimMinutes: '分',
+    trimSeconds: '秒',
+    trimMilliseconds: 'ミリ秒',
   },
   queue: {
     speedLabel: '速度',
@@ -136,6 +153,7 @@ export const ja: TranslationSchema = {
     moveToTopTitle: '先頭へ移動',
     moveUpTitle: '上へ移動',
     moveDownTitle: '下へ移動',
+    searchPlaceholder: 'キューを絞り込む...',
   },
   library: {
     searchPlaceholder: 'ライブラリを検索...',
@@ -209,6 +227,10 @@ export const ja: TranslationSchema = {
     editOrderReverse: '逆順',
     editOrderMoveUp: '上へ',
     editOrderMoveDown: '下へ',
+    deleteConfirmHeading: '削除の確認',
+    deleteConfirmPermanentBody: 'この操作により、選択した項目は完全に削除されます。',
+    storagePermissionBanner: 'Down-Play が Music/Down-Play と Movies/Down-Play をスキャンできるようにメディアアクセスを許可してください。',
+    editOrderPositionTitle: 'タップして位置を編集',
   },
   mediaModal: {
     closeTitle: '閉じる (Esc)',
@@ -285,6 +307,11 @@ export const ja: TranslationSchema = {
     subFontOpacity: '文字の不透明度',
     subReset: 'リセット',
     qualityAuto: '自動',
+    upNext: (count) => `次に再生 (${count})`,
+    minimizeTitle: 'プレーヤーを最小化',
+    closeTitle: 'プレーヤーを閉じる',
+    fullscreenLabel: '全画面',
+    exitFullscreenLabel: '全画面を終了',
     subValueLabels: {
       white: '白',
       yellow: '黄',
@@ -373,6 +400,7 @@ export const ja: TranslationSchema = {
     engineUpdatedToast: 'エンジンを更新しました。',
     engineUpdateErrorToast: 'yt-dlp を更新できませんでした。',
     autoSavedHint: '変更は自動的に保存されます',
+    internalStorageLabel: '内部ストレージ',
   },
   about: {
     version: (version) => `バージョン ${version}`,

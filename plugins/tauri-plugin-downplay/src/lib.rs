@@ -238,9 +238,10 @@ async fn set_fullscreen<R: Runtime>(
     app: AppHandle<R>,
     enabled: bool,
     landscape: Option<bool>,
+    orientation: Option<String>,
 ) -> Result<()> {
     let is_landscape = landscape.unwrap_or(true);
-    run_blocking(move || app.downplay().set_fullscreen(enabled, is_landscape)).await
+    run_blocking(move || app.downplay().set_fullscreen(enabled, is_landscape, orientation)).await
 }
 
 #[tauri::command]

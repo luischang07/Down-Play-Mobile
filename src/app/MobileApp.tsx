@@ -775,7 +775,7 @@ export const MobileApp: React.FC = () => {
         activeCount;
       PlatformService.updateDownloadNotification({
         activeCount,
-        title: primary.title || 'Downloading...',
+        title: primary.title || getLoadedTranslation(activeLanguage).common.downloading,
         progress: Math.round(avgProgress),
         speed: globalSpeed || primary.speed || '',
       });
@@ -1069,9 +1069,7 @@ export const MobileApp: React.FC = () => {
           } else {
             lastBackExitRef.current = now;
             showToast(
-              activeLanguage === 'es'
-                ? 'Presiona atrás de nuevo para salir'
-                : 'Press back again to exit',
+              getLoadedTranslation(activeLanguage).app.pressBackAgainToExit,
               'success',
               2000
             );
@@ -1127,10 +1125,15 @@ export const MobileApp: React.FC = () => {
       if (!path) return;
       PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(msg || 'Unable to open folder', 'error');
+        showToast(
+          msg
+            ? localizeAppError(msg, activeLanguage)
+            : getLoadedTranslation(activeLanguage).app.openFolderError,
+          'error'
+        );
       });
     },
-    [showToast]
+    [activeLanguage, showToast]
   );
   const handleGoToAnalyzer = useCallback(() => navigateToTab('analyzer'), [navigateToTab]);
 
@@ -1232,7 +1235,7 @@ export const MobileApp: React.FC = () => {
             {!storageGranted && (
               <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
                 <p className="text-xs text-amber-200">
-                  Allow media access so Down-Play can scan Music/Down-Play and Movies/Down-Play.
+                  {getLoadedTranslation(activeLanguage).library.storagePermissionBanner}
                 </p>
                 <button
                   type="button"
@@ -1241,7 +1244,7 @@ export const MobileApp: React.FC = () => {
                   }
                   className="px-3 py-1.5 rounded-xl bg-amber-500 text-black text-xs font-semibold flex-shrink-0"
                 >
-                  Allow
+                  {getLoadedTranslation(activeLanguage).common.allow}
                 </button>
               </div>
             )}
@@ -1255,7 +1258,12 @@ export const MobileApp: React.FC = () => {
                 if (!path) return;
                 PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
                   const msg = err instanceof Error ? err.message : String(err);
-                  showToast(msg || 'Unable to open folder', 'error');
+                  showToast(
+                    msg
+                      ? localizeAppError(msg, activeLanguage)
+                      : getLoadedTranslation(activeLanguage).app.openFolderError,
+                    'error'
+                  );
                 });
               }}
                 onPlayMedia={handlePlayMedia}
@@ -1348,7 +1356,7 @@ export const MobileApp: React.FC = () => {
             onCloseWithUndo={() => {
               lastClosedSessionRef.current = playbackSession;
               setPlaybackSession(null);
-              showToast('Player closed', 'success', 2500);
+              showToast(getLoadedTranslation(activeLanguage).app.playerClosed, 'success', 2500);
             }}
             onStripReady={setMiniPlayerStrip}
             exitFullscreenRef={exitPlayerFullscreenRef}
@@ -1382,7 +1390,7 @@ export const MobileApp: React.FC = () => {
             <button
               type="button"
               onClick={dismissYoutubeWelcome}
-              aria-label="Close"
+              aria-label={getLoadedTranslation(activeLanguage).common.close}
               className="p-1.5 rounded-lg text-[var(--text-secondary)] active:bg-white/10"
             >
               <X className="w-4 h-4" />

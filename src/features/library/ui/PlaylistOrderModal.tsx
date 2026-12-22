@@ -687,7 +687,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
                             setEditingPosIdx(index);
                             setEditingPosValue(String(index + 1));
                           }}
-                          title="Click to edit position"
+                          title={t.library.editOrderPositionTitle}
                           className="w-8 h-6 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono text-slate-300 flex items-center justify-center flex-shrink-0 transition-colors"
                         >
                           {index + 1}

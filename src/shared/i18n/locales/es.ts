@@ -10,6 +10,11 @@ export const es: TranslationSchema = {
     pickFolderTitle: 'Seleccionar carpeta de descargas',
     previous: 'Anterior',
     next: 'Siguiente',
+    pause: 'Pausar',
+    share: 'Compartir',
+    allow: 'Permitir',
+    expand: 'Expandir',
+    collapse: 'Contraer',
   },
   app: {
     downloadComplete: '¡Descarga completada y guardada con éxito!',
@@ -22,6 +27,10 @@ export const es: TranslationSchema = {
     addedToQueue: 'Añadido a la cola de descargas.',
     clearedCompleted: 'Descargas completadas eliminadas de la lista.',
     clearedCancelled: 'Descargas canceladas eliminadas de la lista.',
+    pressBackAgainToExit: 'Presiona atrás de nuevo para salir',
+    openFolderError: 'No se pudo abrir la carpeta',
+    playerClosed: 'Reproductor cerrado',
+    clearAllToasts: (count) => `Limpiar todo (${count})`,
   },
   navbar: {
     minimize: 'Minimizar',
@@ -42,6 +51,8 @@ export const es: TranslationSchema = {
     engineQuality: 'Hasta 4K UHD',
     ffmpegReady: 'FFmpeg listo',
     ffmpegMissing: 'Falta FFmpeg',
+    menu: 'Menú',
+    closeDrawer: 'Cerrar menú',
   },
   analyzer: {
     inputPlaceholder: 'Pega aquí el enlace del video o música...',
@@ -100,6 +111,12 @@ export const es: TranslationSchema = {
     batchDropHint: 'Pega varios enlaces o arrastra un archivo .txt aquí.',
     batchAddedToast: (count) => `${count} enlaces añadidos a la cola de descargas.`,
     importPlaylistButton: 'Importar lista',
+    recentLabel: 'Reciente',
+    analyzeTitle: 'Analizar',
+    trimHours: 'horas',
+    trimMinutes: 'minutos',
+    trimSeconds: 'segundos',
+    trimMilliseconds: 'milisegundos',
   },
   queue: {
     speedLabel: 'Velocidad',
@@ -137,6 +154,7 @@ export const es: TranslationSchema = {
     moveToTopTitle: 'Mover al inicio de espera',
     moveUpTitle: 'Subir en la cola',
     moveDownTitle: 'Bajar en la cola',
+    searchPlaceholder: 'Filtrar cola...',
   },
   library: {
     searchPlaceholder: 'Buscar en tu biblioteca...',
@@ -211,6 +229,10 @@ export const es: TranslationSchema = {
     editOrderReverse: 'Invertir',
     editOrderMoveUp: 'Subir',
     editOrderMoveDown: 'Bajar',
+    deleteConfirmHeading: 'Confirmar eliminación',
+    deleteConfirmPermanentBody: 'Esta acción eliminará el elemento seleccionado de forma permanente.',
+    storagePermissionBanner: 'Permite el acceso multimedia para que Down-Play pueda escanear Music/Down-Play y Movies/Down-Play.',
+    editOrderPositionTitle: 'Toca para editar la posición',
   },
   mediaModal: {
     closeTitle: 'Cerrar (Esc)',
@@ -288,6 +310,11 @@ export const es: TranslationSchema = {
     subFontOpacity: 'Opacidad de fuente',
     subReset: 'Restablecer',
     qualityAuto: 'Auto',
+    upNext: (count) => `A continuación (${count})`,
+    minimizeTitle: 'Minimizar reproductor',
+    closeTitle: 'Cerrar reproductor',
+    fullscreenLabel: 'Pantalla completa',
+    exitFullscreenLabel: 'Salir de pantalla completa',
     subValueLabels: {
       white: 'Blanco',
       yellow: 'Amarillo',
@@ -377,6 +404,7 @@ export const es: TranslationSchema = {
     engineUpdatedToast: 'Motor actualizado.',
     engineUpdateErrorToast: 'No se pudo actualizar yt-dlp.',
     autoSavedHint: 'Los cambios se guardan automáticamente',
+    internalStorageLabel: 'Almacenamiento interno',
   },
   about: {
     version: (version) => `Versión ${version}`,

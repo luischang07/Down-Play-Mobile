@@ -30,6 +30,11 @@ export interface TranslationSchema {
     pickFolderTitle: string;
     previous: string;
     next: string;
+    pause: string;
+    share: string;
+    allow: string;
+    expand: string;
+    collapse: string;
   };
   app: {
     downloadComplete: string;
@@ -42,6 +47,10 @@ export interface TranslationSchema {
     addedToQueue: string;
     clearedCompleted: string;
     clearedCancelled: string;
+    pressBackAgainToExit: string;
+    openFolderError: string;
+    playerClosed: string;
+    clearAllToasts: (count: number) => string;
   };
   navbar: {
     minimize: string;
@@ -62,6 +71,8 @@ export interface TranslationSchema {
     engineQuality: string;
     ffmpegReady: string;
     ffmpegMissing: string;
+    menu: string;
+    closeDrawer: string;
   };
   analyzer: {
     inputPlaceholder: string;
@@ -119,6 +130,12 @@ export interface TranslationSchema {
     batchDropHint: string;
     batchAddedToast: (count: number) => string;
     importPlaylistButton: string;
+    recentLabel: string;
+    analyzeTitle: string;
+    trimHours: string;
+    trimMinutes: string;
+    trimSeconds: string;
+    trimMilliseconds: string;
   };
   queue: {
     speedLabel: string;
@@ -156,6 +173,7 @@ export interface TranslationSchema {
     moveToTopTitle: string;
     moveUpTitle: string;
     moveDownTitle: string;
+    searchPlaceholder: string;
   };
   library: {
     searchPlaceholder: string;
@@ -229,6 +247,10 @@ export interface TranslationSchema {
     editOrderReverse: string;
     editOrderMoveUp: string;
     editOrderMoveDown: string;
+    deleteConfirmHeading: string;
+    deleteConfirmPermanentBody: string;
+    storagePermissionBanner: string;
+    editOrderPositionTitle: string;
   };
   mediaModal: {
     closeTitle: string;
@@ -305,6 +327,11 @@ export interface TranslationSchema {
     subFontOpacity: string;
     subReset: string;
     qualityAuto: string;
+    upNext: (count: number) => string;
+    minimizeTitle: string;
+    closeTitle: string;
+    fullscreenLabel: string;
+    exitFullscreenLabel: string;
     subValueLabels: Record<string, string>;
   };
   settings: {
@@ -372,6 +399,7 @@ export interface TranslationSchema {
     engineUpdatedToast: string;
     engineUpdateErrorToast: string;
     autoSavedHint: string;
+    internalStorageLabel: string;
   };
   about: {
     version: (version: string) => string;

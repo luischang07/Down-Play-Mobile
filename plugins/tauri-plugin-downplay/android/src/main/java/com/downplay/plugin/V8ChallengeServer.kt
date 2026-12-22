@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicLong
 object V8ChallengeServer {
     private const val TAG = "DownPlayV8"
     private const val MAX_CACHED_PLAYERS = 4
-    private const val MAX_ISOLATE_HEAP_BYTES = 160L * 1024L * 1024L
+    // YouTube base.js AST preprocessing (meriyah + astring) spikes >200MB; idle isolate still closes after 5m
+    private const val MAX_ISOLATE_HEAP_BYTES = 512L * 1024L * 1024L
     private const val IDLE_ISOLATE_TIMEOUT_MS = 5L * 60L * 1000L
     private const val DISK_SLICE_CHARS = 256 * 1024
     private const val MAX_CONCURRENT_CLIENTS = 4
@@ -119,12 +120,13 @@ object V8ChallengeServer {
                     val dir = writePluginFiles(ctx, boundPort, secret)
                     serverSocket = ss
                     token = secret
-                    startAcceptLoop(ss)
                     port = boundPort
+                    startAcceptLoop(ss)
                     pluginRootDir = dir
                     Log.i(TAG, "V8 challenge server ready on 127.0.0.1:$boundPort")
                     dir.absolutePath
                 } catch (t: Throwable) {
+                    port = 0
                     serverSocket = null
                     runCatching { ss.close() }
                     throw t
@@ -581,7 +583,9 @@ object V8ChallengeServer {
                 }
             }
 
-            if (reqHost != "127.0.0.1:$port") {
+            val validHost = reqHost.equals("127.0.0.1:$port", ignoreCase = true) ||
+                reqHost.equals("localhost:$port", ignoreCase = true)
+            if (!validHost) {
                 writeHttpResponse(sock, 403, """{"status":"error","error":"forbidden host"}""")
                 return
             }

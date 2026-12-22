@@ -10,6 +10,11 @@ export const zh: TranslationSchema = {
     pickFolderTitle: '选择下载文件夹',
     previous: '上一个',
     next: '下一个',
+    pause: '暂停',
+    share: '分享',
+    allow: '允许',
+    expand: '展开',
+    collapse: '收起',
   },
   app: {
     downloadComplete: '下载完成并已成功保存！',
@@ -22,6 +27,10 @@ export const zh: TranslationSchema = {
     addedToQueue: '已添加到下载队列。',
     clearedCompleted: '已从列表中清除已完成的下载。',
     clearedCancelled: '已从列表中清除已取消的下载。',
+    pressBackAgainToExit: '再按一次返回退出',
+    openFolderError: '无法打开文件夹',
+    playerClosed: '已关闭播放器',
+    clearAllToasts: (count) => `全部清除 (${count})`,
   },
   navbar: {
     minimize: '最小化',
@@ -42,6 +51,8 @@ export const zh: TranslationSchema = {
     engineQuality: '最高 4K UHD',
     ffmpegReady: 'FFmpeg 就绪',
     ffmpegMissing: '缺少 FFmpeg',
+    menu: '菜单',
+    closeDrawer: '关闭菜单',
   },
   analyzer: {
     inputPlaceholder: '在此粘贴视频或音乐链接...',
@@ -99,6 +110,12 @@ export const zh: TranslationSchema = {
     batchDropHint: '粘贴多个链接或拖放 .txt 链接列表到此处。',
     batchAddedToast: (count) => `已将 ${count} 个链接添加到下载队列。`,
     importPlaylistButton: '导入播放列表',
+    recentLabel: '最近',
+    analyzeTitle: '解析',
+    trimHours: '小时',
+    trimMinutes: '分钟',
+    trimSeconds: '秒',
+    trimMilliseconds: '毫秒',
   },
   queue: {
     speedLabel: '速度',
@@ -136,6 +153,7 @@ export const zh: TranslationSchema = {
     moveToTopTitle: '移至队列顶部',
     moveUpTitle: '上移',
     moveDownTitle: '下移',
+    searchPlaceholder: '筛选队列...',
   },
   library: {
     searchPlaceholder: '搜索媒体库...',
@@ -209,6 +227,10 @@ export const zh: TranslationSchema = {
     editOrderReverse: '反转',
     editOrderMoveUp: '上移',
     editOrderMoveDown: '下移',
+    deleteConfirmHeading: '确认删除',
+    deleteConfirmPermanentBody: '此操作将永久删除所选项目。',
+    storagePermissionBanner: '请允许媒体访问权限，以便 Down-Play 扫描 Music/Down-Play 和 Movies/Down-Play。',
+    editOrderPositionTitle: '点击编辑位置',
   },
   mediaModal: {
     closeTitle: '关闭 (Esc)',
@@ -285,6 +307,11 @@ export const zh: TranslationSchema = {
     subFontOpacity: '字体不透明度',
     subReset: '重置',
     qualityAuto: '自动',
+    upNext: (count) => `接下来播放 (${count})`,
+    minimizeTitle: '最小化播放器',
+    closeTitle: '关闭播放器',
+    fullscreenLabel: '全屏',
+    exitFullscreenLabel: '退出全屏',
     subValueLabels: {
       white: '白色',
       yellow: '黄色',
@@ -373,6 +400,7 @@ export const zh: TranslationSchema = {
     engineUpdatedToast: '引擎已更新。',
     engineUpdateErrorToast: '无法更新 yt-dlp。',
     autoSavedHint: '更改将自动保存',
+    internalStorageLabel: '内部存储',
   },
   about: {
     version: (version) => `版本 ${version}`,

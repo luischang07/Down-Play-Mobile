@@ -92,6 +92,9 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         var isForegroundRunning: Boolean = false
+
+        @Volatile
+        var playbackActiveListener: ((Boolean) -> Unit)? = null
     }
 
     private var mediaSession: MediaSession? = null
@@ -201,6 +204,7 @@ class PlaybackService : MediaSessionService() {
                 notificationPosted = false
                 isForegroundRunning = false
                 isActivelyPlaying = false
+                playbackActiveListener?.invoke(false)
                 releaseWakeLock()
                 abandonAudioFocus()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -217,6 +221,10 @@ class PlaybackService : MediaSessionService() {
             ACTION_MEDIA_CMD -> {
                 val cmd = intent.getStringExtra(EXTRA_CMD)
                 if (!cmd.isNullOrBlank()) {
+                    if (cmd == "play") {
+                        isActivelyPlaying = true
+                        playbackActiveListener?.invoke(true)
+                    }
                     actionCallback?.invoke(cmd, null)
                 }
                 return START_STICKY
@@ -242,10 +250,14 @@ class PlaybackService : MediaSessionService() {
 
                 lastTitle = title
                 lastArtist = artist
+                val playingChanged = lastIsPlaying != isPlaying
                 lastIsPlaying = isPlaying
                 lastHasPrev = hasPrev
                 lastHasNext = hasNext
                 isActivelyPlaying = isPlaying
+                if (playingChanged) {
+                    playbackActiveListener?.invoke(isPlaying)
+                }
 
                 if (isPlaying) {
                     requestAudioFocus()
@@ -720,6 +732,10 @@ class PlaybackService : MediaSessionService() {
             positionMs = computeCurrentPositionMs()
             snapshotElapsedMs = SystemClock.elapsedRealtime()
             playing = playWhenReady
+            if (playWhenReady) {
+                isActivelyPlaying = true
+                playbackActiveListener?.invoke(true)
+            }
             onCommand(if (playWhenReady) "play" else "pause", null)
             invalidateState()
             return Futures.immediateVoidFuture()

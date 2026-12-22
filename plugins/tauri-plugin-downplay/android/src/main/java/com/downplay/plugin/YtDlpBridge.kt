@@ -3,6 +3,7 @@ package com.downplay.plugin
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -210,6 +211,9 @@ object YtDlpBridge {
                     onLine?.invoke(line)
                 }
             }
+            if (res.exitCode != 0) {
+                Log.w("DownPlayYtDlp", "yt-dlp exited with code=${res.exitCode}: ${(res.err ?: "").takeLast(400)}")
+            }
             ExecOutcome(
                 code = res.exitCode,
                 stdout = res.out ?: "",
@@ -218,6 +222,7 @@ object YtDlpBridge {
         } catch (_: YoutubeDL.CanceledException) {
             ExecOutcome(code = -2, stdout = "", stderr = "Cancelled")
         } catch (e: YoutubeDLException) {
+            Log.w("DownPlayYtDlp", "YoutubeDLException: ${(e.message ?: "").takeLast(400)}")
             ExecOutcome(code = 1, stdout = "", stderr = e.message ?: "yt-dlp failed")
         }
     }

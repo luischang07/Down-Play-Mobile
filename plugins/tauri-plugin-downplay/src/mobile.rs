@@ -145,11 +145,20 @@ impl<R: Runtime> DownPlay<R> {
             .map_err(Into::into)
     }
 
-    pub fn set_fullscreen(&self, enabled: bool, landscape: bool) -> Result<()> {
+    pub fn set_fullscreen(
+        &self,
+        enabled: bool,
+        landscape: bool,
+        orientation: Option<String>,
+    ) -> Result<()> {
         self.0
             .run_mobile_plugin(
                 "setFullscreen",
-                serde_json::json!({ "enabled": enabled, "landscape": landscape }),
+                serde_json::json!({
+                    "enabled": enabled,
+                    "landscape": landscape,
+                    "orientation": orientation,
+                }),
             )
             .map_err(Into::into)
     }

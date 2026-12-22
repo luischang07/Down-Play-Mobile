@@ -26,6 +26,7 @@ const TimeSegmentInputs: React.FC<{
   maxSeconds: number;
   onChange: (nextSeconds: number) => void;
 }> = ({ label, seconds, showHours, maxSeconds, onChange }) => {
+  const { t } = useLanguage();
   const parts = splitSecondsToParts(seconds);
 
   const updatePart = (field: keyof TimeParts, rawValue: string) => {
@@ -54,7 +55,7 @@ const TimeSegmentInputs: React.FC<{
               type="number"
               min={0}
               max={99}
-              aria-label={`${label} hours`}
+              aria-label={`${label} ${t.analyzer.trimHours}`}
               value={parts.hours}
               onChange={(e) => updatePart('hours', e.target.value)}
               className={segmentClass}
@@ -66,7 +67,7 @@ const TimeSegmentInputs: React.FC<{
           type="number"
           min={0}
           max={59}
-          aria-label={`${label} minutes`}
+          aria-label={`${label} ${t.analyzer.trimMinutes}`}
           value={parts.minutes}
           onChange={(e) => updatePart('minutes', e.target.value)}
           className={segmentClass}
@@ -76,7 +77,7 @@ const TimeSegmentInputs: React.FC<{
           type="number"
           min={0}
           max={59}
-          aria-label={`${label} seconds`}
+          aria-label={`${label} ${t.analyzer.trimSeconds}`}
           value={parts.seconds}
           onChange={(e) => updatePart('seconds', e.target.value)}
           className={segmentClass}
@@ -87,7 +88,7 @@ const TimeSegmentInputs: React.FC<{
           min={0}
           max={999}
           step={10}
-          aria-label={`${label} milliseconds`}
+          aria-label={`${label} ${t.analyzer.trimMilliseconds}`}
           value={parts.ms}
           onChange={(e) => updatePart('ms', e.target.value)}
           className={`${segmentClass} w-12`}

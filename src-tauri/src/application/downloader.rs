@@ -814,35 +814,43 @@ pub fn append_js_runtime_args(args: &mut Vec<String>) {
 }
 
 pub fn is_valid_android_cookies_path(canonical: &Path) -> bool {
-    let file_ok = canonical
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "youtube_cookies.txt");
-    if !file_ok {
-        return false;
-    }
-    let Some(cookies_dir) = canonical.parent() else {
-        return false;
-    };
-    let dir_ok = cookies_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "cookies");
-    if !dir_ok {
-        return false;
-    }
-    let Some(files_dir) = cookies_dir.parent() else {
-        return false;
-    };
-    let files_ok = files_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "files");
-    if !files_ok {
-        return false;
-    }
     let raw = canonical.to_string_lossy();
-    raw.starts_with("/data/user/") || raw.starts_with("/data/data/")
+    let is_txt = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if !is_txt {
+        return false;
+    }
+
+    // 1. App-private exported YouTube cookies file (including adoptable storage under /mnt/expand/)
+    let is_app_youtube_cookies = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "youtube_cookies.txt")
+        && canonical
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "cookies")
+        && canonical
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "files")
+        && (raw.starts_with("/data/user/")
+            || raw.starts_with("/data/data/")
+            || raw.starts_with("/mnt/expand/"));
+
+    if is_app_youtube_cookies {
+        return true;
+    }
+
+    // 2. User-picked cookies.txt stored in shared external storage (never arbitrary /data or system paths)
+    (raw.starts_with("/storage/emulated/0/") || raw.starts_with("/sdcard/"))
+        && !raw.contains("/Android/data/")
+        && !raw.contains("/Android/obb/")
 }
 
 /// Validates a Netscape `cookies.txt` file path for `--cookies`.
@@ -927,11 +935,14 @@ pub fn is_cookie_db_lock_error(raw: &str) -> bool {
         || (lower.contains("cookie") && lower.contains("database") && lower.contains("lock"))
 }
 
-/// Returns `true` when `yt-dlp` stderr indicates YouTube rejected the web client/cookies with a reload error.
+/// Returns `true` when `yt-dlp` stderr indicates YouTube rejected the web client/cookies or EJS challenge failed.
 pub fn is_youtube_reload_error(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
     lower.contains("needs to be reloaded")
         || lower.contains("failed to extract any player response")
+        || lower.contains("only images are available for download")
+        || lower.contains("signature solving failed")
+        || lower.contains("n challenge solving failed")
 }
 
 /// Strips `--cookies` / `--cookies-from-browser` and injects YouTube non-web player clients before `--`.
@@ -2955,7 +2966,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                 }
             }
 
-            if is_exact_path {
+            if is_exact_path && use_staging {
                 let app_pub = app_done.clone();
                 let staged_path = final_path.clone();
                 let kind_str = if is_audio { "audio" } else { "video" }.to_string();
@@ -3560,11 +3571,14 @@ mod tests {
         assert!(is_valid_android_cookies_path(Path::new(
             "/data/data/com.downplay.mobile/files/cookies/youtube_cookies.txt"
         )));
+        assert!(is_valid_android_cookies_path(Path::new(
+            "/storage/emulated/0/Download/youtube_cookies.txt"
+        )));
         assert!(!is_valid_android_cookies_path(Path::new(
             "/data/user/0/com.downplay.mobile/files/cookies/other.txt"
         )));
         assert!(!is_valid_android_cookies_path(Path::new(
-            "/storage/emulated/0/Download/youtube_cookies.txt"
+            "/storage/emulated/0/Android/data/com.other.app/files/cookies.txt"
         )));
         assert!(!is_valid_android_cookies_path(Path::new(
             "/etc/passwd"

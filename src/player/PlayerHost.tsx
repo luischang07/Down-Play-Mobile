@@ -13,12 +13,13 @@ import {
   shouldPromptResume,
   resolveMediaIsMusic,
 } from '../infrastructure/storage/playbackProgress';
-import { PlayerSheet } from './PlayerSheet';
+import { PlayerSheet, FullscreenGestureVisual } from './PlayerSheet';
+import type { VideoZoomTransform } from './playerGestureMath';
 
 import { MiniPlayerStrip } from './MiniPlayerStrip';
 import { isSafeLocalSidecarUrl, isSafeMediaImageUrl } from '../shared/lib/safeUrl';
 import { getPlaybackTime, resetPlaybackTime, setPlaybackTime } from './playbackTimeStore';
-import { prefersReducedMotionNow } from '../shared/hooks/usePrefersReducedMotion';
+import { useLanguage } from '../app/providers/LanguageContext';
 
 interface PlayerHostProps {
   task: DownloadTask | null;
@@ -43,13 +44,32 @@ interface PlayerHostProps {
   exitFullscreenRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
-const STATIC_VIDEO_STYLE: React.CSSProperties = {
+const STATIC_VIDEO_WRAP_STYLE: React.CSSProperties = {
   position: 'fixed',
   left: 0,
   top: 0,
+  overflow: 'hidden',
+  transformOrigin: 'center center',
   willChange: 'transform',
-  objectFit: 'contain',
   backgroundColor: '#000',
+  pointerEvents: 'none',
+};
+
+const STATIC_FS_BACKDROP_STYLE: React.CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  backgroundColor: '#000',
+  zIndex: 59,
+  pointerEvents: 'none',
+  display: 'none',
+  opacity: 0,
+};
+
+const STATIC_VIDEO_INNER_STYLE: React.CSSProperties = {
+  width: '100%',
+  height: '100%',
+  objectFit: 'contain',
+  transformOrigin: 'center center',
   pointerEvents: 'none',
 };
 
@@ -75,7 +95,20 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   onStripReady,
   exitFullscreenRef,
 }) => {
+  const { t } = useLanguage();
+  const fsBackdropRef = useRef<HTMLDivElement | null>(null);
+  const videoWrapRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoZoomRef = useRef<VideoZoomTransform>({ scale: 1, tx: 0, ty: 0 });
+  const zoomSnapTimerRef = useRef<number | null>(null);
+  const fsGestureRef = useRef<FullscreenGestureVisual>({
+    mode: 'none',
+    translateY: 0,
+    scale: 1,
+    backdropOpacity: 1,
+    borderRadius: 0,
+  });
+  const fsGestureTimerRef = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -165,9 +198,10 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     resetPlaybackTime();
   }, [task?.id, task?.filePath, autoPlay]);
 
-  // Keep playing in background when user backgrounds/locks phone (overrules Chromium WebView background auto-pause)
+  // Keep playing seamlessly in background when user backgrounds/locks phone
+  // (overrules Chromium WebView background auto-pause on video tracks without an 80ms gap)
   useEffect(() => {
-    const onVisChange = () => {
+    const resumeIfBackgroundAutoPaused = () => {
       if (document.hidden && !userPausedRef.current) {
         const vid = videoRef.current;
         if (vid && vid.paused && !vid.ended && vid.src) {
@@ -175,12 +209,23 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         }
       }
     };
+    const onVisChange = () => {
+      if (!document.hidden || userPausedRef.current) return;
+      resumeIfBackgroundAutoPaused();
+      if (bgResumeTimerRef.current !== null) {
+        window.clearTimeout(bgResumeTimerRef.current);
+      }
+      bgResumeTimerRef.current = window.setTimeout(() => {
+        bgResumeTimerRef.current = null;
+        resumeIfBackgroundAutoPaused();
+      }, 25);
+    };
     document.addEventListener('visibilitychange', onVisChange);
     return () => document.removeEventListener('visibilitychange', onVisChange);
   }, []);
 
   const appliedRef = useRef<{
-    el: HTMLVideoElement | null;
+    el: HTMLDivElement | null;
     visible: boolean;
     width: string;
     height: string;
@@ -191,24 +236,62 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   const src = task?.filePath ? PlatformService.getStreamUrl(task.filePath, streamNonce) : '';
   const mediaKey = task?.filePath || task?.id || '';
 
+  const applyVideoZoom = useCallback(
+    (zoom: VideoZoomTransform, animateSnap = false) => {
+      videoZoomRef.current = zoom;
+      const vid = videoRef.current;
+      if (!vid) return;
+      if (zoomSnapTimerRef.current !== null) {
+        window.clearTimeout(zoomSnapTimerRef.current);
+        zoomSnapTimerRef.current = null;
+      }
+      if (animateSnap) {
+        vid.style.transition = 'transform 200ms cubic-bezier(0.23, 1, 0.32, 1)';
+        zoomSnapTimerRef.current = window.setTimeout(() => {
+          zoomSnapTimerRef.current = null;
+          if (videoRef.current) videoRef.current.style.transition = '';
+        }, 220);
+      } else {
+        vid.style.transition = '';
+      }
+      const isIdentity =
+        zoom.scale <= 1.001 &&
+        zoom.scale >= 0.999 &&
+        Math.abs(zoom.tx) < 0.25 &&
+        Math.abs(zoom.ty) < 0.25;
+      vid.style.transform = isIdentity
+        ? ''
+        : `translate3d(${zoom.tx.toFixed(1)}px, ${zoom.ty.toFixed(1)}px, 0) scale(${zoom.scale.toFixed(4)})`;
+    },
+    []
+  );
+
   const syncVideoElementStyle = useCallback(() => {
-    const vid = videoRef.current;
-    if (!vid) return;
+    const wrap = videoWrapRef.current;
+    const backdrop = fsBackdropRef.current;
+    if (!wrap) return;
     const applied = appliedRef.current;
-    if (applied.el !== vid) {
-      applied.el = vid;
+    if (applied.el !== wrap) {
+      applied.el = wrap;
       applied.visible = false;
       applied.width = '';
       applied.height = '';
       applied.radius = '';
       applied.zIndex = '';
     }
+    const hideBackdrop = () => {
+      if (backdrop && backdrop.style.display !== 'none') {
+        backdrop.style.display = 'none';
+        backdrop.style.opacity = '0';
+      }
+    };
     const hideVideo = () => {
+      hideBackdrop();
       if (applied.visible || applied.width !== '1px') {
-        vid.style.transform = 'translate3d(-9999px, -9999px, 0)';
-        vid.style.width = '1px';
-        vid.style.height = '1px';
-        vid.style.opacity = '0';
+        wrap.style.transform = 'translate3d(-9999px, -9999px, 0)';
+        wrap.style.width = '1px';
+        wrap.style.height = '1px';
+        wrap.style.opacity = '0';
         applied.visible = false;
         applied.width = '1px';
         applied.height = '1px';
@@ -221,14 +304,17 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     }
 
     const mode = viewModeRef.current;
+    const fsGesture = fsGestureRef.current;
     let left: number;
     let top: number;
+    let scale = 1;
     let widthCss: string;
     let heightCss: string;
     let radius: string;
     let zIndex: string;
 
     if (isSystemPipRef.current) {
+      hideBackdrop();
       left = 0;
       top = 0;
       widthCss = '100vw';
@@ -236,11 +322,19 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
       radius = '0px';
       zIndex = '90';
     } else if (mode === 'full' && isFullscreenRef.current) {
+      if (backdrop) {
+        backdrop.style.display = 'block';
+        backdrop.style.zIndex = '59';
+        backdrop.style.opacity = String(
+          fsGesture.mode === 'exit' ? fsGesture.backdropOpacity : 1
+        );
+      }
       left = 0;
-      top = 0;
+      top = fsGesture.mode === 'exit' ? fsGesture.translateY : 0;
+      scale = fsGesture.mode === 'exit' ? fsGesture.scale : 1;
       widthCss = '100vw';
       heightCss = '100vh';
-      radius = '0px';
+      radius = fsGesture.mode === 'exit' ? `${fsGesture.borderRadius}px` : '0px';
       zIndex = '60';
     } else {
       const rect = mode === 'full' ? fullStageRectRef.current : null;
@@ -248,37 +342,84 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         hideVideo();
         return;
       }
+      if (fsGesture.mode === 'enter' && fsGesture.backdropOpacity > 0.005) {
+        if (backdrop) {
+          backdrop.style.display = 'block';
+          backdrop.style.zIndex = '50';
+          backdrop.style.opacity = String(fsGesture.backdropOpacity);
+        }
+      } else {
+        hideBackdrop();
+      }
       left = rect.left;
-      top = rect.top + stageDragOffsetYRef.current;
+      top =
+        rect.top +
+        stageDragOffsetYRef.current +
+        (fsGesture.mode === 'enter' ? fsGesture.translateY : 0);
+      scale = fsGesture.mode === 'enter' ? fsGesture.scale : 1;
       widthCss = `${rect.width}px`;
       heightCss = `${rect.height}px`;
       radius = '0px';
-      zIndex = '41';
+      zIndex = fsGesture.mode === 'enter' ? '51' : '41';
     }
 
     // Pure GPU transform update every frame; only write layout properties when dimensions/mode actually change
-    vid.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    wrap.style.transform =
+      Math.abs(scale - 1) > 0.0005
+        ? `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0) scale(${scale.toFixed(4)})`
+        : `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;
     if (!applied.visible) {
-      vid.style.opacity = '1';
+      wrap.style.opacity = '1';
       applied.visible = true;
     }
     if (applied.width !== widthCss) {
-      vid.style.width = widthCss;
+      wrap.style.width = widthCss;
       applied.width = widthCss;
     }
     if (applied.height !== heightCss) {
-      vid.style.height = heightCss;
+      wrap.style.height = heightCss;
       applied.height = heightCss;
     }
     if (applied.radius !== radius) {
-      vid.style.borderRadius = radius;
+      wrap.style.borderRadius = radius;
       applied.radius = radius;
     }
     if (applied.zIndex !== zIndex) {
-      vid.style.zIndex = zIndex;
+      wrap.style.zIndex = zIndex;
       applied.zIndex = zIndex;
     }
   }, []);
+
+  const applyFullscreenGestureVisual = useCallback(
+    (visual: FullscreenGestureVisual) => {
+      fsGestureRef.current = visual;
+      if (fsGestureTimerRef.current !== null) {
+        window.clearTimeout(fsGestureTimerRef.current);
+        fsGestureTimerRef.current = null;
+      }
+      const wrap = videoWrapRef.current;
+      const backdrop = fsBackdropRef.current;
+      if (visual.animate) {
+        if (wrap) {
+          wrap.style.transition =
+            'transform 220ms cubic-bezier(0.23, 1, 0.32, 1), border-radius 220ms cubic-bezier(0.23, 1, 0.32, 1)';
+        }
+        if (backdrop) {
+          backdrop.style.transition = 'opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)';
+        }
+        fsGestureTimerRef.current = window.setTimeout(() => {
+          fsGestureTimerRef.current = null;
+          if (videoWrapRef.current) videoWrapRef.current.style.transition = '';
+          if (fsBackdropRef.current) fsBackdropRef.current.style.transition = '';
+        }, 240);
+      } else {
+        if (wrap) wrap.style.transition = '';
+        if (backdrop) backdrop.style.transition = '';
+      }
+      syncVideoElementStyle();
+    },
+    [syncVideoElementStyle]
+  );
 
   const handleFullStageRect = useCallback(
     (rect: VideoSlotRect | null) => {
@@ -300,10 +441,10 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     ) {
       return;
     }
-    const vid = videoRef.current;
+    const wrap = videoWrapRef.current;
     const rect = fullStageRectRef.current;
-    if (!vid || !rect) return;
-    vid.style.transform = `translate3d(${rect.left}px, ${rect.top + offsetY}px, 0)`;
+    if (!wrap || !rect) return;
+    wrap.style.transform = `translate3d(${rect.left}px, ${rect.top + offsetY}px, 0)`;
   }, []);
 
   const fsTransitionTimerRef = useRef<number | null>(null);
@@ -312,29 +453,54 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   const handleFullscreenChange = useCallback(
     (fs: boolean) => {
       stageDragOffsetYRef.current = 0;
-      const vid = videoRef.current;
-      if (vid && !isAudioRef.current) {
-        if (fsTransitionTimerRef.current !== null) {
-          window.clearTimeout(fsTransitionTimerRef.current);
-          fsTransitionTimerRef.current = null;
-        }
-        if (prefersReducedMotionNow()) {
-          vid.style.transition = '';
-        } else {
-          // Only transition GPU-composited transform; snap layout width/height cleanly
-          vid.style.transition = 'transform 260ms cubic-bezier(0.23, 1, 0.32, 1)';
-          fsTransitionTimerRef.current = window.setTimeout(() => {
-            fsTransitionTimerRef.current = null;
-            if (videoRef.current) {
-              videoRef.current.style.transition = '';
-            }
-          }, 280);
-        }
+      fsGestureRef.current = {
+        mode: 'none',
+        translateY: 0,
+        scale: 1,
+        backdropOpacity: 1,
+        borderRadius: 0,
+      };
+      if (fsGestureTimerRef.current !== null) {
+        window.clearTimeout(fsGestureTimerRef.current);
+        fsGestureTimerRef.current = null;
+      }
+      if (fsTransitionTimerRef.current !== null) {
+        window.clearTimeout(fsTransitionTimerRef.current);
+        fsTransitionTimerRef.current = null;
+      }
+      if (!fs) {
+        applyVideoZoom({ scale: 1, tx: 0, ty: 0 }, false);
       }
       isFullscreenRef.current = fs;
+      const wrap = videoWrapRef.current;
+      const backdrop = fsBackdropRef.current;
+      if (wrap) wrap.style.transition = '';
+      if (backdrop) backdrop.style.transition = '';
       syncVideoElementStyle();
+
+      // YouTube-style zoom-in arrival when entering fullscreen (GPU transform + opacity only)
+      if (fs && wrap && !isAudioRef.current) {
+        wrap.style.transition = 'none';
+        wrap.style.transform = 'translate3d(0px, 18px, 0) scale(0.88)';
+        if (backdrop) {
+          backdrop.style.transition = 'none';
+          backdrop.style.opacity = '0.2';
+        }
+        void wrap.offsetWidth;
+        wrap.style.transition = 'transform 240ms cubic-bezier(0.23, 1, 0.32, 1)';
+        wrap.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+        if (backdrop) {
+          backdrop.style.transition = 'opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)';
+          backdrop.style.opacity = '1';
+        }
+        fsTransitionTimerRef.current = window.setTimeout(() => {
+          fsTransitionTimerRef.current = null;
+          if (videoWrapRef.current) videoWrapRef.current.style.transition = '';
+          if (fsBackdropRef.current) fsBackdropRef.current.style.transition = '';
+        }, 260);
+      }
     },
-    [syncVideoElementStyle]
+    [applyVideoZoom, syncVideoElementStyle]
   );
 
   useEffect(() => {
@@ -343,16 +509,32 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         window.clearTimeout(fsTransitionTimerRef.current);
         fsTransitionTimerRef.current = null;
       }
+      if (fsGestureTimerRef.current !== null) {
+        window.clearTimeout(fsGestureTimerRef.current);
+        fsGestureTimerRef.current = null;
+      }
       if (bgResumeTimerRef.current !== null) {
         window.clearTimeout(bgResumeTimerRef.current);
         bgResumeTimerRef.current = null;
+      }
+      if (zoomSnapTimerRef.current !== null) {
+        window.clearTimeout(zoomSnapTimerRef.current);
+        zoomSnapTimerRef.current = null;
       }
     };
   }, []);
 
   useLayoutEffect(() => {
-    if (viewMode !== 'full') {
+    if (viewMode !== 'full' || isSystemPip || isAudio) {
       stageDragOffsetYRef.current = 0;
+      fsGestureRef.current = {
+        mode: 'none',
+        translateY: 0,
+        scale: 1,
+        backdropOpacity: 1,
+        borderRadius: 0,
+      };
+      applyVideoZoom({ scale: 1, tx: 0, ty: 0 }, false);
     }
     syncVideoElementStyle();
     const onResize = () => syncVideoElementStyle();
@@ -362,7 +544,12 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
     };
-  }, [syncVideoElementStyle, viewMode, isAudio, isSystemPip, task?.id]);
+  }, [applyVideoZoom, syncVideoElementStyle, viewMode, isAudio, isSystemPip, task?.id]);
+
+  // Reset zoom on track change
+  useEffect(() => {
+    applyVideoZoom({ scale: 1, tx: 0, ty: 0 }, false);
+  }, [task?.id, applyVideoZoom]);
 
   // Load sidecar subtitles when track changes (preserving user's subtitle enabled/lang preference)
   useEffect(() => {
@@ -465,7 +652,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
             : isPlaying;
       PlatformService.updatePlaybackState({
         title: task.title,
-        artist: task.channel || (isAudio ? 'Audio' : 'Video'),
+        artist: task.channel || (isAudio ? t.library.typeAudio : t.library.typeVideo),
         artworkUrl: task.thumbnail || null,
         durationMs: Math.round(liveDur * 1000),
         positionMs: Math.round(Math.max(0, livePos) * 1000),
@@ -599,13 +786,16 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
 
   return (
     <>
-      {/* Single persistent <video> element — never unmounted/reparented across Full <-> Mini */}
-      <video
-        ref={videoRef}
-        src={src}
-        autoPlay={autoPlay}
-        playsInline
-        onPlay={() => {
+      {/* Fullscreen dark backdrop scrim behind video so swipe-down drag reveals underlying sheet */}
+      <div ref={fsBackdropRef} style={STATIC_FS_BACKDROP_STYLE} aria-hidden="true" />
+      {/* Single persistent <video> inside a clipped GPU-positioned wrapper — supports focal pinch zoom & swipe transitions */}
+      <div ref={videoWrapRef} style={STATIC_VIDEO_WRAP_STYLE}>
+        <video
+          ref={videoRef}
+          src={src}
+          autoPlay={autoPlay}
+          playsInline
+          onPlay={() => {
           if (bgResumeTimerRef.current !== null) {
             window.clearTimeout(bgResumeTimerRef.current);
             bgResumeTimerRef.current = null;
@@ -615,8 +805,9 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         }}
         onPause={(e) => {
           const vid = e.currentTarget;
-          // If WebView auto-paused because the app went to background while playing, resume immediately
+          // If WebView auto-paused a video track on backgrounding, resume immediately (0ms) so audio doesn't cut
           if (document.hidden && !userPausedRef.current && !vid.ended) {
+            vid.play().catch(() => {});
             if (bgResumeTimerRef.current !== null) {
               window.clearTimeout(bgResumeTimerRef.current);
             }
@@ -625,7 +816,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
               if (!userPausedRef.current && videoRef.current?.paused && !videoRef.current.ended) {
                 videoRef.current.play().catch(() => {});
               }
-            }, 80);
+            }, 30);
             return;
           }
           setIsPlaying(false);
@@ -676,8 +867,9 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
           if (mediaKey) clearPlaybackPosition(mediaKey);
           onTrackEnded();
         }}
-        style={STATIC_VIDEO_STYLE}
+        style={STATIC_VIDEO_INNER_STYLE}
       />
+      </div>
 
       <AnimatePresence>
         {viewMode === 'full' && (
@@ -726,6 +918,8 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
             onEnterPip={handleEnterPip}
             onStageRectChange={handleFullStageRect}
             onStageDragOffsetChange={handleStageDragOffsetChange}
+            onVideoZoomChange={applyVideoZoom}
+            onFullscreenGestureChange={applyFullscreenGestureVisual}
             onFullscreenChange={handleFullscreenChange}
             exitFullscreenRef={exitFullscreenRef}
           />

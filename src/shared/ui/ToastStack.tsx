@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { useLanguage } from '../../app/providers/LanguageContext';
 
 export interface ToastItem {
   id: string;
@@ -28,6 +29,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({
   onClearAll,
   onPauseChange
 }) => {
+  const { t } = useLanguage();
   const visibleToasts = toasts.slice(0, MAX_VISIBLE);
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
@@ -204,7 +206,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({
                         setIsPinned((prev) => !prev);
                       }}
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[7px] bg-white/10 hover:bg-white/20 text-[10px] font-mono text-white/85 transition-colors"
-                      title={isExpanded ? 'Collapse' : 'Expand'}
+                      title={isExpanded ? t.common.collapse : t.common.expand}
                     >
                       <span>{toasts.length}</span>
                       {isExpanded ? (
@@ -258,7 +260,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({
                 onClick={onClearAll}
                 className="dark-surface px-2.5 py-1 rounded-[7px] bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-[10px] font-semibold text-white/80 hover:text-white shadow-lg transition-colors"
               >
-                Clear all ({toasts.length})
+                {t.app.clearAllToasts(toasts.length)}
               </button>
             </m.div>
           )}

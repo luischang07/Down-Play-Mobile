@@ -131,7 +131,12 @@ impl<R: Runtime> DownPlay<R> {
         })
     }
 
-    pub fn set_fullscreen(&self, _enabled: bool, _landscape: bool) -> Result<()> {
+    pub fn set_fullscreen(
+        &self,
+        _enabled: bool,
+        _landscape: bool,
+        _orientation: Option<String>,
+    ) -> Result<()> {
         Ok(())
     }
 

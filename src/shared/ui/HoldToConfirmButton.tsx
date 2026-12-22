@@ -26,7 +26,7 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
   ariaLabel,
   children
 }) => {
-  const { language, t } = useLanguage();
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [sweepActive, setSweepActive] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -87,13 +87,10 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
     };
   }, [isOpen, clearTimers, closeModal]);
 
-  const isEs = language === 'es';
-  const headingText = title || (isEs ? 'Confirmar eliminación' : 'Confirm deletion');
-  const messageText = isEs
-    ? 'Esta acción eliminará el elemento seleccionado de forma permanente.'
-    : 'This action will permanently delete the selected item.';
-  const cancelLabel = t.common?.close || (isEs ? 'Cancelar' : 'Cancel');
-  const confirmLabel = isEs ? 'Eliminar' : 'Delete';
+  const headingText = title || t.library.deleteConfirmHeading;
+  const messageText = t.library.deleteConfirmPermanentBody;
+  const cancelLabel = t.library.deleteFileCancelBtn;
+  const confirmLabel = t.library.deleteFileConfirmBtn;
 
   return (
     <>

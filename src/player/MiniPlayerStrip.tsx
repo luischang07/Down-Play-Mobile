@@ -1,6 +1,7 @@
 import React from 'react';
 import { Play, Pause, SkipBack, SkipForward, Music, X } from 'lucide-react';
 import { DownloadTask } from '../shared/types';
+import { useLanguage } from '../app/providers/LanguageContext';
 
 interface MiniPlayerStripProps {
   task: DownloadTask;
@@ -27,6 +28,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
   onExpand,
   onCloseWithUndo,
 }) => {
+  const { t } = useLanguage();
   return (
     <div
       onClick={onExpand}
@@ -51,7 +53,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
           {task.title}
         </div>
         <div className="text-[11px] text-[var(--text-secondary)] truncate">
-          {task.channel || (task.format === 'audio' ? 'Audio' : 'Video')}
+          {task.channel || (task.format === 'audio' ? t.library.typeAudio : t.library.typeVideo)}
         </div>
       </div>
 
@@ -64,7 +66,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
           type="button"
           disabled={!hasPrevious}
           onClick={onPrevious}
-          aria-label="Previous track"
+          aria-label={t.common.previous}
           className="w-9 h-9 flex items-center justify-center rounded-xl text-[var(--text-primary)] disabled:opacity-30 active:scale-90 transition-transform"
         >
           <SkipBack className="w-4 h-4" />
@@ -73,7 +75,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
         <button
           type="button"
           onClick={onTogglePlay}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
+          aria-label={isPlaying ? t.common.pause : t.common.play}
           style={{ color: '#ffffff' }}
           className="w-10 h-10 flex items-center justify-center rounded-xl bg-rose-500 text-white active:scale-90 transition-transform shadow-md shadow-rose-500/25"
         >
@@ -88,7 +90,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
           type="button"
           disabled={!hasNext}
           onClick={onNext}
-          aria-label="Next track"
+          aria-label={t.common.next}
           className="w-9 h-9 flex items-center justify-center rounded-xl text-[var(--text-primary)] disabled:opacity-30 active:scale-90 transition-transform"
         >
           <SkipForward className="w-4 h-4" />
@@ -97,7 +99,7 @@ export const MiniPlayerStrip: React.FC<MiniPlayerStripProps> = React.memo(({
         <button
           type="button"
           onClick={onCloseWithUndo}
-          aria-label="Close player"
+          aria-label={t.player.closeTitle}
           className="w-8 h-8 flex items-center justify-center rounded-xl text-[var(--text-secondary)] active:scale-90 transition-transform"
         >
           <X className="w-4 h-4" />

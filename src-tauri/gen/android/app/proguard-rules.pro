@@ -12,10 +12,7 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve WryActivity.mWebView so MainActivity can keep WebView media alive on background transitions
+-keepclassmembers class com.downplay.mobile.WryActivity {
+  private com.downplay.mobile.RustWebView mWebView;
+}

@@ -4,6 +4,7 @@ import { Search, ArrowRight, X, Clock } from 'lucide-react';
 import { ActiveTab } from '../shared/types';
 import { getSearchBarMode, extractFirstHttpUrl } from './searchContext';
 import { useLanguage } from '../app/providers/LanguageContext';
+import { MarqueeText } from '../shared/ui/MarqueeText';
 
 interface ContextSearchBarProps {
   currentTab: ActiveTab;
@@ -53,14 +54,32 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
 
   const isAnalyze = mode === 'analyze';
   const value = isAnalyze ? urlValue : filterQuery;
+  const placeholderText = isAnalyze
+    ? t.analyzer.inputPlaceholder
+    : mode === 'filter-library'
+      ? t.library.searchPlaceholder
+      : t.queue.searchPlaceholder;
 
-  // Auto-grow search/URL bar height when text wraps to multiple lines
+  // Auto-grow search/URL bar height when text wraps; keep overflow hidden until max height is exceeded
   useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const nextHeight = Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX);
-    el.style.height = `${nextHeight}px`;
+    const syncHeight = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.style.overflowY = 'hidden';
+      el.style.height = 'auto';
+      const contentHeight = el.scrollHeight;
+      const nextHeight = Math.min(contentHeight, MAX_INPUT_HEIGHT_PX);
+      el.style.height = `${nextHeight}px`;
+      el.style.overflowY = value.length > 0 && contentHeight > MAX_INPUT_HEIGHT_PX ? 'auto' : 'hidden';
+    };
+    syncHeight();
+    let cancelled = false;
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) syncHeight();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [value, mode]);
 
   if (mode === 'hidden') return null;
@@ -117,7 +136,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">
-                      Recent
+                      {t.analyzer.recentLabel}
                     </div>
                     <div className="text-xs text-[var(--text-primary)] truncate font-mono">
                       {s.url}
@@ -175,7 +194,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">
-                      Recent
+                      {t.analyzer.recentLabel}
                     </div>
                     <div className="text-xs text-[var(--text-primary)] truncate font-mono">
                       {s.url}
@@ -197,58 +216,63 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
         <div className="h-10 flex items-center flex-shrink-0 ml-1">
           <Search className="w-4 h-4 text-[var(--text-secondary)]" />
         </div>
-        <textarea
-          ref={inputRef}
-          rows={1}
-          inputMode={isAnalyze ? 'url' : 'search'}
-          enterKeyHint={isAnalyze ? 'go' : 'search'}
-          autoCapitalize="none"
-          autoCorrect="off"
-          value={value}
-          onFocus={() => {
-            if (blurTimerRef.current !== null) {
-              window.clearTimeout(blurTimerRef.current);
-              blurTimerRef.current = null;
-            }
-            setFocused(true);
-          }}
-          onBlur={() => {
-            if (blurTimerRef.current !== null) {
-              window.clearTimeout(blurTimerRef.current);
-            }
-            blurTimerRef.current = window.setTimeout(() => {
-              blurTimerRef.current = null;
-              setFocused(false);
-            }, 120);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              submitCurrent();
-            }
-          }}
-          onChange={(e) => {
-            const nextVal = e.target.value.replace(/\r?\n/g, '');
-            if (isAnalyze) onUrlChange(nextVal);
-            else onFilterChange(nextVal);
-          }}
-          placeholder={
-            isAnalyze
-              ? t.analyzer.inputPlaceholder
-              : mode === 'filter-library'
-                ? 'Filter library...'
-                : 'Filter queue...'
-          }
-          className={`flex-1 min-w-0 bg-transparent py-2 px-1.5 text-base leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none resize-none overflow-y-auto max-h-32 ${
-            isAnalyze ? 'break-all' : 'break-words'
-          }`}
-        />
+        <div className="relative flex-1 min-w-0 flex items-center">
+          {value.length === 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-center px-1.5 text-base leading-snug text-[var(--text-secondary)] overflow-hidden"
+            >
+              <MarqueeText text={placeholderText} className="w-full" />
+            </div>
+          )}
+          <textarea
+            ref={inputRef}
+            rows={1}
+            inputMode={isAnalyze ? 'url' : 'search'}
+            enterKeyHint={isAnalyze ? 'go' : 'search'}
+            autoCapitalize="none"
+            autoCorrect="off"
+            aria-label={placeholderText}
+            value={value}
+            onFocus={() => {
+              if (blurTimerRef.current !== null) {
+                window.clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
+              setFocused(true);
+            }}
+            onBlur={() => {
+              if (blurTimerRef.current !== null) {
+                window.clearTimeout(blurTimerRef.current);
+              }
+              blurTimerRef.current = window.setTimeout(() => {
+                blurTimerRef.current = null;
+                setFocused(false);
+              }, 120);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submitCurrent();
+              }
+            }}
+            onChange={(e) => {
+              const nextVal = e.target.value.replace(/\r?\n/g, '');
+              if (isAnalyze) onUrlChange(nextVal);
+              else onFilterChange(nextVal);
+            }}
+            placeholder=""
+            className={`w-full min-w-0 bg-transparent py-2 px-1.5 text-base leading-snug text-[var(--text-primary)] focus:outline-none resize-none overflow-hidden max-h-32 ${
+              isAnalyze ? 'break-all' : 'break-words'
+            }`}
+          />
+        </div>
 
         {value.length > 0 && (
           <button
             type="button"
             onClick={() => (isAnalyze ? onUrlChange('') : onFilterChange(''))}
-            aria-label="Clear"
+            aria-label={t.analyzer.clearTitle}
             className="w-9 h-10 flex items-center justify-center rounded-xl text-[var(--text-secondary)] active:bg-white/[0.08] flex-shrink-0"
           >
             <X className="w-4 h-4" />
@@ -259,7 +283,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
           <button
             type="submit"
             disabled={isLoading || !urlValue.trim()}
-            aria-label="Analyze"
+            aria-label={t.analyzer.analyzeTitle}
             className="w-10 h-10 flex items-center justify-center rounded-xl bg-rose-500 text-white disabled:opacity-40 active:scale-95 transition-transform shadow-md shadow-rose-500/25 flex-shrink-0"
           >
             <ArrowRight className="w-4 h-4" />

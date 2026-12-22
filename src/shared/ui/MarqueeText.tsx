@@ -14,16 +14,24 @@ export const MarqueeText: React.FC<MarqueeTextProps> = ({ text, className = '' }
   const [overflows, setOverflows] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     const check = () => {
+      if (cancelled) return;
       const container = containerRef.current;
       const measure = measureRef.current;
       if (!container || !measure) return;
       setOverflows(measure.scrollWidth > container.clientWidth + 2);
     };
     check();
+    const raf = requestAnimationFrame(check);
     const ro = new ResizeObserver(check);
     if (containerRef.current) ro.observe(containerRef.current);
-    return () => ro.disconnect();
+    document.fonts?.ready?.then(check);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, [text]);
 
   return (

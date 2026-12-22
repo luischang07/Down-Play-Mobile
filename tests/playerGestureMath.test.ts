@@ -7,6 +7,18 @@ import {
   snapToNearestCorner,
   shouldCloseCornerFling,
   classifyStripSwipe,
+  shouldEnterFullscreenFromSwipe,
+  shouldExitFullscreenFromSwipe,
+  computePinchDistance,
+  computePinchMidpoint,
+  clampVideoZoomScale,
+  settleVideoZoomScale,
+  computeFittedMediaSize,
+  computeVideoPanBounds,
+  clampVideoPan,
+  computeFocalZoomTransform,
+  computeFullscreenSwipeEnterVisual,
+  computeFullscreenSwipeExitVisual,
 } from '../src/player/playerGestureMath.ts';
 
 test('shouldMinimizeFromDrag triggers on high velocity or >35% drag distance', () => {
@@ -45,4 +57,76 @@ test('classifyStripSwipe classifies next, previous, and close gestures', () => {
   assert.equal(classifyStripSwipe(80, 5, 100, 0), 'previous');
   assert.equal(classifyStripSwipe(5, 60, 0, 200), 'close');
   assert.equal(classifyStripSwipe(10, 10, 50, 50), 'none');
+});
+
+test('shouldEnterFullscreenFromSwipe and shouldExitFullscreenFromSwipe detect vertical swipes', () => {
+  assert.equal(shouldEnterFullscreenFromSwipe(-60, 0), true);
+  assert.equal(shouldEnterFullscreenFromSwipe(-20, -520), true);
+  assert.equal(shouldEnterFullscreenFromSwipe(-20, -100), false);
+
+  assert.equal(shouldExitFullscreenFromSwipe(60, 0), true);
+  assert.equal(shouldExitFullscreenFromSwipe(20, 520), true);
+  assert.equal(shouldExitFullscreenFromSwipe(20, 100), false);
+});
+
+test('video pinch zoom helpers compute distance, clamp scale, and snap near-1x', () => {
+  assert.equal(computePinchDistance({ x: 0, y: 0 }, { x: 3, y: 4 }), 5);
+  assert.deepEqual(computePinchMidpoint({ x: 10, y: 20 }, { x: 30, y: 60 }), { x: 20, y: 40 });
+  assert.equal(clampVideoZoomScale(0.5), 1);
+  assert.equal(clampVideoZoomScale(0.5, { allowUndershoot: true }), 0.92);
+  assert.equal(clampVideoZoomScale(5), 4);
+  assert.equal(settleVideoZoomScale(1.05), 1);
+  assert.equal(settleVideoZoomScale(1.624), 1.62);
+  assert.equal(settleVideoZoomScale(5), 4);
+});
+
+test('focal pinch zoom anchors under pinch zone and clamps within video bounds', () => {
+  // 16:9 video in 400x225 stage zoomed to 2x around right-of-center focal point (300, 112.5)
+  const res = computeFocalZoomTransform({
+    prevScale: 1,
+    prevTx: 0,
+    prevTy: 0,
+    nextScale: 2,
+    prevFocalX: 300,
+    prevFocalY: 112.5,
+    nextFocalX: 300,
+    nextFocalY: 112.5,
+    stageCenterX: 200,
+    stageCenterY: 112.5,
+    stageWidth: 400,
+    stageHeight: 225,
+    mediaWidth: 1920,
+    mediaHeight: 1080,
+  });
+  assert.equal(res.scale, 2);
+  assert.equal(Math.round(res.tx), -100);
+  assert.equal(Math.round(res.ty), 0);
+
+  // Bounds for letterboxed vertical video (9:16 inside 800x400 stage):
+  // fitted size = 225x400, at 2x => 450x800 => maxX=0 (still fits inside 800), maxY=200
+  const fitted = computeFittedMediaSize(800, 400, 1080, 1920);
+  assert.equal(Math.round(fitted.width), 225);
+  assert.equal(Math.round(fitted.height), 400);
+  const bounds = computeVideoPanBounds(800, 400, 2, 1080, 1920);
+  assert.equal(bounds.maxX, 0);
+  assert.equal(Math.round(bounds.maxY), 200);
+
+  // Hard clamp vs rubber-band clamp
+  assert.deepEqual(clampVideoPan(500, -350, { maxX: 200, maxY: 150 }), { tx: 200, ty: -150 });
+  const rb = clampVideoPan(300, -250, { maxX: 200, maxY: 150 }, { rubberBand: 0.25 });
+  assert.equal(rb.tx, 225);
+  assert.equal(rb.ty, -175);
+});
+
+test('swipe fullscreen enter/exit visuals produce bounded YouTube-style transforms', () => {
+  const enter = computeFullscreenSwipeEnterVisual(-100);
+  assert.ok(enter.scale > 1.1 && enter.scale < 1.36);
+  assert.ok(enter.translateY < 0 && enter.translateY > -28);
+  assert.ok(enter.backdropOpacity > 0 && enter.backdropOpacity <= 0.65);
+
+  const exit = computeFullscreenSwipeExitVisual(140, 800);
+  assert.ok(exit.translateY > 110);
+  assert.ok(exit.scale < 1 && exit.scale >= 0.78);
+  assert.ok(exit.backdropOpacity < 1 && exit.backdropOpacity >= 0.15);
+  assert.ok(exit.borderRadius > 0);
 });

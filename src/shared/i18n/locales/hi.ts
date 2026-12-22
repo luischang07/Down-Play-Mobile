@@ -10,6 +10,11 @@ export const hi: TranslationSchema = {
     pickFolderTitle: 'डाउनलोड फ़ोल्डर चुनें',
     previous: 'पिछला',
     next: 'अगला',
+    pause: 'रोकें',
+    share: 'साझा करें',
+    allow: 'अनुमति दें',
+    expand: 'विस्तार करें',
+    collapse: 'संकुचित करें',
   },
   app: {
     downloadComplete: 'डाउनलोड पूरा हुआ और सहेजा गया!',
@@ -22,6 +27,10 @@ export const hi: TranslationSchema = {
     addedToQueue: 'डाउनलोड कतार में जोड़ा गया।',
     clearedCompleted: 'पूर्ण डाउनलोड सूची से हटाए गए।',
     clearedCancelled: 'रद्द किए गए डाउनलोड सूची से हटाए गए।',
+    pressBackAgainToExit: 'बाहर निकलने के लिए फिर से बैक दबाएं',
+    openFolderError: 'फ़ोल्डर नहीं खुल सका',
+    playerClosed: 'प्लेयर बंद किया गया',
+    clearAllToasts: (count) => `सभी साफ़ करें (${count})`,
   },
   navbar: {
     minimize: 'छोटा करें',
@@ -42,6 +51,8 @@ export const hi: TranslationSchema = {
     engineQuality: '4K UHD तक',
     ffmpegReady: 'FFmpeg तैयार',
     ffmpegMissing: 'FFmpeg अनुपस्थित',
+    menu: 'मेनू',
+    closeDrawer: 'मेनू बंद करें',
   },
   analyzer: {
     inputPlaceholder: 'वीडियो या संगीत लिंक यहाँ पेस्ट करें...',
@@ -99,6 +110,12 @@ export const hi: TranslationSchema = {
     batchDropHint: 'कई लिंक पेस्ट करें या .txt URL सूची यहाँ छोड़ें।',
     batchAddedToast: (count) => `${count} लिंक डाउनलोड कतार में जोड़े गए।`,
     importPlaylistButton: 'प्लेलिस्ट आयात करें',
+    recentLabel: 'हाल का',
+    analyzeTitle: 'विश्लेषण करें',
+    trimHours: 'घंटे',
+    trimMinutes: 'मिनट',
+    trimSeconds: 'सेकंड',
+    trimMilliseconds: 'मिलीसेकंड',
   },
   queue: {
     speedLabel: 'गति',
@@ -136,6 +153,7 @@ export const hi: TranslationSchema = {
     moveToTopTitle: 'शीर्ष पर ले जाएं',
     moveUpTitle: 'ऊपर ले जाएं',
     moveDownTitle: 'नीचे ले जाएं',
+    searchPlaceholder: 'कतार फ़िल्टर करें...',
   },
   library: {
     searchPlaceholder: 'अपनी लाइब्रेरी खोजें...',
@@ -209,6 +227,10 @@ export const hi: TranslationSchema = {
     editOrderReverse: 'उल्टा करें',
     editOrderMoveUp: 'ऊपर ले जाएं',
     editOrderMoveDown: 'नीचे ले जाएं',
+    deleteConfirmHeading: 'हटाने की पुष्टि करें',
+    deleteConfirmPermanentBody: 'यह कार्रवाई चयनित आइटम को स्थायी रूप से हटा देगी।',
+    storagePermissionBanner: 'मीडिया एक्सेस की अनुमति दें ताकि Down-Play Music/Down-Play और Movies/Down-Play को स्कैन कर सके।',
+    editOrderPositionTitle: 'स्थान संपादित करने के लिए टैप करें',
   },
   mediaModal: {
     closeTitle: 'बंद करें (Esc)',
@@ -285,6 +307,11 @@ export const hi: TranslationSchema = {
     subFontOpacity: 'फ़ॉन्ट अपारदर्शिता',
     subReset: 'रीसेट',
     qualityAuto: 'ऑटो',
+    upNext: (count) => `आगे (${count})`,
+    minimizeTitle: 'प्लेयर छोटा करें',
+    closeTitle: 'प्लेयर बंद करें',
+    fullscreenLabel: 'फ़ुलस्क्रीन',
+    exitFullscreenLabel: 'फ़ुलस्क्रीन से बाहर निकलें',
     subValueLabels: {
       white: 'सफेद',
       yellow: 'पीला',
@@ -373,6 +400,7 @@ export const hi: TranslationSchema = {
     engineUpdatedToast: 'इंजन अपडेट हुआ।',
     engineUpdateErrorToast: 'yt-dlp अपडेट नहीं हो सका।',
     autoSavedHint: 'परिवर्तन स्वचालित रूप से सहेजे जाते हैं',
+    internalStorageLabel: 'आंतरिक संग्रहण',
   },
   about: {
     version: (version) => `संस्करण ${version}`,

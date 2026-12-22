@@ -232,7 +232,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center gap-2">
           <div className="flex-1 px-3 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.08] text-xs font-mono truncate">
             {downloadPath
-              ? downloadPath.replace(/^\/storage\/emulated\/0(?=\/|$)/, 'Internal storage')
+              ? downloadPath.replace(/^\/storage\/emulated\/0(?=\/|$)/, t.settings.internalStorageLabel)
               : t.settings.systemDownloadsFallback}
           </div>
           <button
@@ -394,11 +394,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setYoutubeStatus(st);
                     onShowToast(ms.youtubeCookiesSaved, 'success');
                   } else if (res.error) {
-                    onShowToast(res.error, 'error');
+                    onShowToast(localizeAppError(res.error, language), 'error');
                   }
                 } catch (e: unknown) {
                   const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
-                  onShowToast(msg || ms.youtubeLoginFailed, 'error');
+                  onShowToast(msg ? localizeAppError(msg, language) : ms.youtubeLoginFailed, 'error');
                 } finally {
                   setSigningInYoutube(false);
                 }

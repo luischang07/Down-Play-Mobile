@@ -10,6 +10,11 @@ export const ar: TranslationSchema = {
     pickFolderTitle: 'اختر مجلد التنزيلات',
     previous: 'السابق',
     next: 'التالي',
+    pause: 'إيقاف مؤقت',
+    share: 'مشاركة',
+    allow: 'السماح',
+    expand: 'توسيع',
+    collapse: 'طي',
   },
   app: {
     downloadComplete: 'تم التنزيل والحفظ بنجاح!',
@@ -22,6 +27,10 @@ export const ar: TranslationSchema = {
     addedToQueue: 'تمت الإضافة إلى قائمة التنزيل.',
     clearedCompleted: 'تمت إزالة التنزيلات المكتملة من القائمة.',
     clearedCancelled: 'تمت إزالة التنزيلات الملغاة من القائمة.',
+    pressBackAgainToExit: 'اضغط رجوع مرة أخرى للخروج',
+    openFolderError: 'تعذر فتح المجلد',
+    playerClosed: 'تم إغلاق المشغّل',
+    clearAllToasts: (count) => `مسح الكل (${count})`,
   },
   navbar: {
     minimize: 'تصغير',
@@ -42,6 +51,8 @@ export const ar: TranslationSchema = {
     engineQuality: 'حتى 4K UHD',
     ffmpegReady: 'FFmpeg جاهز',
     ffmpegMissing: 'FFmpeg مفقود',
+    menu: 'القائمة',
+    closeDrawer: 'إغلاق القائمة',
   },
   analyzer: {
     inputPlaceholder: 'الصق رابط الفيديو أو الموسيقى هنا...',
@@ -99,6 +110,12 @@ export const ar: TranslationSchema = {
     batchDropHint: 'الصق عدة روابط أو أسقط ملف .txt هنا.',
     batchAddedToast: (count) => `تمت إضافة ${count} روابط إلى قائمة التنزيل.`,
     importPlaylistButton: 'استيراد قائمة تشغيل',
+    recentLabel: 'الأخيرة',
+    analyzeTitle: 'تحليل',
+    trimHours: 'ساعات',
+    trimMinutes: 'دقائق',
+    trimSeconds: 'ثوانٍ',
+    trimMilliseconds: 'مللي ثانية',
   },
   queue: {
     speedLabel: 'السرعة',
@@ -136,6 +153,7 @@ export const ar: TranslationSchema = {
     moveToTopTitle: 'نقل إلى الأعلى',
     moveUpTitle: 'تحريك لأعلى',
     moveDownTitle: 'تحريك لأسفل',
+    searchPlaceholder: 'تصفية قائمة الانتظار...',
   },
   library: {
     searchPlaceholder: 'ابحث في مكتبتك...',
@@ -209,6 +227,10 @@ export const ar: TranslationSchema = {
     editOrderReverse: 'عكس',
     editOrderMoveUp: 'تحريك لأعلى',
     editOrderMoveDown: 'تحريك لأسفل',
+    deleteConfirmHeading: 'تأكيد الحذف',
+    deleteConfirmPermanentBody: 'سيؤدي هذا الإجراء إلى حذف العنصر المحدد نهائيًا.',
+    storagePermissionBanner: 'اسمح بالوصول إلى الوسائط ليتمكن Down-Play من فحص Music/Down-Play و Movies/Down-Play.',
+    editOrderPositionTitle: 'انقر لتعديل الترتيب',
   },
   mediaModal: {
     closeTitle: 'إغلاق (Esc)',
@@ -285,6 +307,11 @@ export const ar: TranslationSchema = {
     subFontOpacity: 'شفافية الخط',
     subReset: 'إعادة ضبط',
     qualityAuto: 'تلقائي',
+    upNext: (count) => `التالي (${count})`,
+    minimizeTitle: 'تصغير المشغّل',
+    closeTitle: 'إغلاق المشغّل',
+    fullscreenLabel: 'ملء الشاشة',
+    exitFullscreenLabel: 'الخروج من ملء الشاشة',
     subValueLabels: {
       white: 'أبيض',
       yellow: 'أصفر',
@@ -373,6 +400,7 @@ export const ar: TranslationSchema = {
     engineUpdatedToast: 'تم تحديث المحرك.',
     engineUpdateErrorToast: 'تعذر تحديث yt-dlp.',
     autoSavedHint: 'يتم حفظ التغييرات تلقائيًا',
+    internalStorageLabel: 'التخزين الداخلي',
   },
   about: {
     version: (version) => `الإصدار ${version}`,
