@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-downplay"
+version = "0.1.0"
+edition = "2021"
+description = "Android native engine, MediaStore, LoginBrowser, MediaSession, and Share bridge for Down-Play"
+links = "tauri-plugin-downplay"
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

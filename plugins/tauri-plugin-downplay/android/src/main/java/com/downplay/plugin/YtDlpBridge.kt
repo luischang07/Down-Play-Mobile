@@ -1,0 +1,148 @@
+package com.downplay.plugin
+
+import android.content.Context
+import android.net.ConnectivityManager
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.net.Inet4Address
+
+object YtDlpBridge {
+    private val initMutex = Mutex()
+    @Volatile
+    private var initialized = false
+
+    suspend fun ensureInitialized(context: Context) {
+        if (initialized) return
+        initMutex.withLock {
+            if (!initialized) {
+                val appCtx = context.applicationContext
+                YoutubeDL.getInstance().init(appCtx)
+                FFmpeg.getInstance().init(appCtx)
+                initialized = true
+            }
+        }
+        // Pre-warm the Chromium V8 JS challenge bridge in the background (best-effort)
+        runCatching { V8ChallengeServer.ensureReady(context) }
+    }
+
+    data class ExecOutcome(
+        val code: Int,
+        val stdout: String,
+        val stderr: String
+    )
+
+    data class SplitArgs(
+        val options: List<String>,
+        val urls: List<String>
+    )
+
+    /**
+     * Splits CLI args at `--` so URLs are passed to `YoutubeDLRequest(urls)` and options are
+     * added before `youtubedl-android`'s own `--no-cache-dir` / `--ffmpeg-location` flags.
+     */
+    fun splitOptionsAndUrls(args: List<String>): SplitArgs {
+        val sepIdx = args.indexOf("--")
+        return if (sepIdx >= 0) {
+            SplitArgs(
+                options = args.subList(0, sepIdx),
+                urls = args.subList(sepIdx + 1, args.size)
+            )
+        } else {
+            SplitArgs(options = args, urls = emptyList())
+        }
+    }
+
+    private fun activeNetworkHasIpv4(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val active = cm.activeNetwork ?: return true
+            val lp = cm.getLinkProperties(active) ?: return true
+            lp.linkAddresses.any { addr ->
+                val a = addr.address
+                a is Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    suspend fun exec(
+        context: Context,
+        taskId: String,
+        args: List<String>,
+        onLine: ((String) -> Unit)? = null
+    ): ExecOutcome {
+        ensureInitialized(context)
+        val split = splitOptionsAndUrls(args)
+        val req = YoutubeDLRequest(split.urls)
+        // Enable persistent yt-dlp cache so youtubedl-android does not force --no-cache-dir
+        val cacheDir = File(context.applicationContext.cacheDir, "ytdlp-cache").apply { mkdirs() }
+        req.addOption("--cache-dir", cacheDir.absolutePath)
+        // Python's stdlib urllib on Android lacks Happy Eyeballs and stalls 15-50s per request
+        // on networks with broken/firewalled IPv6. Prefer IPv4 whenever the active network has IPv4.
+        val hasExplicitIpFlag = split.options.any {
+            it == "-4" || it == "-6" || it == "--force-ipv4" || it == "--force-ipv6"
+        }
+        if (!hasExplicitIpFlag && activeNetworkHasIpv4(context.applicationContext)) {
+            req.addOption("--force-ipv4")
+        }
+        // Enable native V8 JIT challenge solver plugin (falls back to QuickJS automatically if unavailable)
+        val v8PluginDir = runCatching { V8ChallengeServer.ensureReady(context) }.getOrNull()
+        if (!v8PluginDir.isNullOrEmpty()) {
+            req.addOption("--plugin-dirs", v8PluginDir)
+        }
+        if (split.options.isNotEmpty()) {
+            req.addCommands(split.options)
+        }
+        return try {
+            val res = YoutubeDL.getInstance().execute(req, taskId) { _, _, line ->
+                if (line.isNotBlank()) {
+                    onLine?.invoke(line)
+                }
+            }
+            ExecOutcome(
+                code = res.exitCode,
+                stdout = res.out ?: "",
+                stderr = res.err ?: ""
+            )
+        } catch (_: YoutubeDL.CanceledException) {
+            ExecOutcome(code = -2, stdout = "", stderr = "Cancelled")
+        } catch (e: YoutubeDLException) {
+            ExecOutcome(code = 1, stdout = "", stderr = e.message ?: "yt-dlp failed")
+        }
+    }
+
+    fun cancel(taskId: String): Boolean {
+        return try {
+            YoutubeDL.getInstance().destroyProcessById(taskId)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun update(context: Context): Pair<String, String?> {
+        ensureInitialized(context)
+        val status = YoutubeDL.getInstance().updateYoutubeDL(
+            context.applicationContext,
+            YoutubeDL.UpdateChannel.STABLE
+        )
+        runCatching { V8ChallengeServer.invalidate(context) }
+        val ver = version(context)
+        return (status?.name ?: "DONE") to ver
+    }
+
+    suspend fun version(context: Context): String? {
+        ensureInitialized(context)
+        return try {
+            YoutubeDL.getInstance().version(context.applicationContext)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

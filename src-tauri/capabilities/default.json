@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/android-schema.json",
+  "identifier": "default",
+  "description": "Default mobile permissions for Down-Play",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "opener:default",
+    "opener:allow-open-url",
+    "downplay:default"
+  ]
+}

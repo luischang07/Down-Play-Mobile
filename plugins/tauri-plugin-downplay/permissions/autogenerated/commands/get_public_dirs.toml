@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-get-public-dirs"
+description = "Enables the get_public_dirs command without any pre-configured scope."
+commands.allow = ["get_public_dirs"]
+
+[[permission]]
+identifier = "deny-get-public-dirs"
+description = "Denies the get_public_dirs command without any pre-configured scope."
+commands.deny = ["get_public_dirs"]

@@ -1,0 +1,654 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PermissionFile",
+  "description": "Permission file that can define a default permission, a set of permissions or a list of inlined permissions.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "description": "The default permission set for the plugin",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DefaultPermission"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set": {
+      "description": "A list of permissions sets defined",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PermissionSet"
+      }
+    },
+    "permission": {
+      "description": "A list of inlined permissions",
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Permission"
+      }
+    }
+  },
+  "definitions": {
+    "DefaultPermission": {
+      "description": "The default permission set of the plugin.\n\nWorks similarly to a permission with the \"default\" identifier.",
+      "type": "object",
+      "required": [
+        "permissions"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PermissionSet": {
+      "description": "A set of direct permissions grouped together under a new name.",
+      "type": "object",
+      "required": [
+        "description",
+        "identifier",
+        "permissions"
+      ],
+      "properties": {
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "All permissions this set contains.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PermissionKind"
+          }
+        }
+      }
+    },
+    "Permission": {
+      "description": "Descriptions of explicit privileges of commands.\n\nIt can enable commands to be accessible in the frontend of the application.\n\nIf the scope is defined it can be used to fine grain control the access of individual or multiple commands.",
+      "type": "object",
+      "required": [
+        "identifier"
+      ],
+      "properties": {
+        "version": {
+          "description": "The version of the permission.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1.0
+        },
+        "identifier": {
+          "description": "A unique identifier for the permission.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Human-readable description of what the permission does. Tauri internal convention is to use `<h4>` headings in markdown content for Tauri documentation generation purposes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commands": {
+          "description": "Allowed or denied commands when using this permission.",
+          "default": {
+            "allow": [],
+            "deny": []
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/Commands"
+            }
+          ]
+        },
+        "scope": {
+          "description": "Allowed or denied scoped when using this permission.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Scopes"
+            }
+          ]
+        },
+        "platforms": {
+          "description": "Target platforms this permission applies. By default all platforms are affected by this permission.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Target"
+          }
+        }
+      }
+    },
+    "Commands": {
+      "description": "Allowed and denied commands inside a permission.\n\nIf two commands clash inside of `allow` and `deny`, it should be denied by default.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Allowed command.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "description": "Denied command, which takes priority.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Scopes": {
+      "description": "An argument for fine grained behavior control of Tauri commands.\n\nIt can be of any serde serializable type and is used to allow or prevent certain actions inside a Tauri command. The configured scope is passed to the command and will be enforced by the command implementation.\n\n## Example\n\n```json { \"allow\": [{ \"path\": \"$HOME/**\" }], \"deny\": [{ \"path\": \"$HOME/secret.txt\" }] } ```",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "description": "Data that defines what is allowed by the scope.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        "deny": {
+          "description": "Data that defines what is denied by the scope. This should be prioritized by validation logic.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      }
+    },
+    "Value": {
+      "description": "All supported ACL values.",
+      "anyOf": [
+        {
+          "description": "Represents a null JSON value.",
+          "type": "null"
+        },
+        {
+          "description": "Represents a [`bool`].",
+          "type": "boolean"
+        },
+        {
+          "description": "Represents a valid ACL [`Number`].",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Number"
+            }
+          ]
+        },
+        {
+          "description": "Represents a [`String`].",
+          "type": "string"
+        },
+        {
+          "description": "Represents a list of other [`Value`]s.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Value"
+          }
+        },
+        {
+          "description": "Represents a map of [`String`] keys to [`Value`]s.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Value"
+          }
+        }
+      ]
+    },
+    "Number": {
+      "description": "A valid ACL number.",
+      "anyOf": [
+        {
+          "description": "Represents an [`i64`].",
+          "type": "integer",
+          "format": "int64"
+        },
+        {
+          "description": "Represents a [`f64`].",
+          "type": "number",
+          "format": "double"
+        }
+      ]
+    },
+    "Target": {
+      "description": "Platform target.",
+      "oneOf": [
+        {
+          "description": "MacOS.",
+          "type": "string",
+          "enum": [
+            "macOS"
+          ]
+        },
+        {
+          "description": "Windows.",
+          "type": "string",
+          "enum": [
+            "windows"
+          ]
+        },
+        {
+          "description": "Linux.",
+          "type": "string",
+          "enum": [
+            "linux"
+          ]
+        },
+        {
+          "description": "Android.",
+          "type": "string",
+          "enum": [
+            "android"
+          ]
+        },
+        {
+          "description": "iOS.",
+          "type": "string",
+          "enum": [
+            "iOS"
+          ]
+        }
+      ]
+    },
+    "PermissionKind": {
+      "type": "string",
+      "oneOf": [
+        {
+          "description": "Enables the check_storage_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-check-storage-permission",
+          "markdownDescription": "Enables the check_storage_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the check_storage_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-check-storage-permission",
+          "markdownDescription": "Denies the check_storage_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clear_login_browser_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear-login-browser-data",
+          "markdownDescription": "Enables the clear_login_browser_data command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear_login_browser_data command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear-login-browser-data",
+          "markdownDescription": "Denies the clear_login_browser_data command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the delete_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-media",
+          "markdownDescription": "Enables the delete_media command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the delete_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-media",
+          "markdownDescription": "Denies the delete_media command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the enter_pip command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-enter-pip",
+          "markdownDescription": "Enables the enter_pip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the enter_pip command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-enter-pip",
+          "markdownDescription": "Denies the enter_pip command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the exit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-exit-app",
+          "markdownDescription": "Enables the exit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the exit_app command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-exit-app",
+          "markdownDescription": "Denies the exit_app command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ffmpeg_exec command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ffmpeg-exec",
+          "markdownDescription": "Enables the ffmpeg_exec command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ffmpeg_exec command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ffmpeg-exec",
+          "markdownDescription": "Denies the ffmpeg_exec command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_initial_shared_url command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-initial-shared-url",
+          "markdownDescription": "Enables the get_initial_shared_url command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_initial_shared_url command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-initial-shared-url",
+          "markdownDescription": "Denies the get_initial_shared_url command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_network_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-network-status",
+          "markdownDescription": "Enables the get_network_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_network_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-network-status",
+          "markdownDescription": "Denies the get_network_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_public_dirs command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-public-dirs",
+          "markdownDescription": "Enables the get_public_dirs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_public_dirs command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-public-dirs",
+          "markdownDescription": "Denies the get_public_dirs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the get_youtube_cookie_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-youtube-cookie-status",
+          "markdownDescription": "Enables the get_youtube_cookie_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_youtube_cookie_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-youtube-cookie-status",
+          "markdownDescription": "Denies the get_youtube_cookie_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_apk command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-apk",
+          "markdownDescription": "Enables the install_apk command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_apk command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-apk",
+          "markdownDescription": "Denies the install_apk command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-folder",
+          "markdownDescription": "Enables the open_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-folder",
+          "markdownDescription": "Denies the open_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_login_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-login-browser",
+          "markdownDescription": "Enables the open_login_browser command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_login_browser command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-login-browser",
+          "markdownDescription": "Denies the open_login_browser command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pick_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pick-folder",
+          "markdownDescription": "Enables the pick_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pick_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pick-folder",
+          "markdownDescription": "Denies the pick_folder command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the publish_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-publish-media",
+          "markdownDescription": "Enables the publish_media command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the publish_media command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-publish-media",
+          "markdownDescription": "Denies the publish_media command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_clipboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-clipboard",
+          "markdownDescription": "Enables the read_clipboard command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_clipboard command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-clipboard",
+          "markdownDescription": "Denies the read_clipboard command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the request_storage_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-request-storage-permission",
+          "markdownDescription": "Enables the request_storage_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the request_storage_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-request-storage-permission",
+          "markdownDescription": "Denies the request_storage_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_auto_pip command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-auto-pip",
+          "markdownDescription": "Enables the set_auto_pip command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_auto_pip command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-auto-pip",
+          "markdownDescription": "Denies the set_auto_pip command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_fullscreen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-fullscreen",
+          "markdownDescription": "Enables the set_fullscreen command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_fullscreen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-fullscreen",
+          "markdownDescription": "Denies the set_fullscreen command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_status_bar_style command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-status-bar-style",
+          "markdownDescription": "Enables the set_status_bar_style command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_status_bar_style command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-status-bar-style",
+          "markdownDescription": "Denies the set_status_bar_style command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-file",
+          "markdownDescription": "Enables the share_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-file",
+          "markdownDescription": "Denies the share_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the sign_out_youtube command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sign-out-youtube",
+          "markdownDescription": "Enables the sign_out_youtube command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sign_out_youtube command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sign-out-youtube",
+          "markdownDescription": "Denies the sign_out_youtube command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the stop_playback_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-stop-playback-service",
+          "markdownDescription": "Enables the stop_playback_service command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the stop_playback_service command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-stop-playback-service",
+          "markdownDescription": "Denies the stop_playback_service command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_download_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-download-notification",
+          "markdownDescription": "Enables the update_download_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_download_notification command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-download-notification",
+          "markdownDescription": "Denies the update_download_notification command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_playback_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-playback-state",
+          "markdownDescription": "Enables the update_playback_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_playback_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-playback-state",
+          "markdownDescription": "Denies the update_playback_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ytdlp_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ytdlp-cancel",
+          "markdownDescription": "Enables the ytdlp_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ytdlp_cancel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ytdlp-cancel",
+          "markdownDescription": "Denies the ytdlp_cancel command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ytdlp_exec command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ytdlp-exec",
+          "markdownDescription": "Enables the ytdlp_exec command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ytdlp_exec command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ytdlp-exec",
+          "markdownDescription": "Denies the ytdlp_exec command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ytdlp_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ytdlp-update",
+          "markdownDescription": "Enables the ytdlp_update command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ytdlp_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ytdlp-update",
+          "markdownDescription": "Denies the ytdlp_update command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the ytdlp_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-ytdlp-version",
+          "markdownDescription": "Enables the ytdlp_version command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the ytdlp_version command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-ytdlp-version",
+          "markdownDescription": "Denies the ytdlp_version command without any pre-configured scope."
+        },
+        {
+          "description": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-ytdlp-exec`\n- `allow-ytdlp-cancel`\n- `allow-ytdlp-update`\n- `allow-ytdlp-version`\n- `allow-ffmpeg-exec`\n- `allow-publish-media`\n- `allow-delete-media`\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-install-apk`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`",
+          "type": "string",
+          "const": "default",
+          "markdownDescription": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-ytdlp-exec`\n- `allow-ytdlp-cancel`\n- `allow-ytdlp-update`\n- `allow-ytdlp-version`\n- `allow-ffmpeg-exec`\n- `allow-publish-media`\n- `allow-delete-media`\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-install-apk`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`"
+        }
+      ]
+    }
+  }
+}
