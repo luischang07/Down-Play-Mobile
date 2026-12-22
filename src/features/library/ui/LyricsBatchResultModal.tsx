@@ -160,7 +160,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
     e.target.value = '';
     if (!file || !activeItem?.filePath || importingLrc) return;
     if (file.size > MAX_LRC_FILE_BYTES) {
-      setSearchError('LRC file is too large (max 512 KB).');
+      setSearchError(t.player.lyricsFileTooLargeError);
       return;
     }
     setImportingLrc(true);
@@ -169,7 +169,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
       const rawText = await file.text();
       const text = rawText.replace(/\0/g, '');
       if (!text.trim()) {
-        setSearchError('Empty .lrc file.');
+        setSearchError(t.player.lyricsEmptyFileError);
         return;
       }
       await PlatformService.saveManualLyricsForFile(activeItem.filePath, text);
@@ -323,7 +323,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                       type="button"
                       disabled={clampedIndex === 0}
                       onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-                      aria-label="Previous"
+                      aria-label={t.common.previous}
                       className="absolute left-1 z-40 p-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white disabled:opacity-25 transition-colors"
                     >
                       <ChevronLeft className="w-4 h-4" />
@@ -334,7 +334,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                       onClick={() =>
                         setActiveIndex((i) => Math.min(notFoundItems.length - 1, i + 1))
                       }
-                      aria-label="Next"
+                      aria-label={t.common.next}
                       className="absolute right-1 z-40 p-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white disabled:opacity-25 transition-colors"
                     >
                       <ChevronRight className="w-4 h-4" />

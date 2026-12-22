@@ -25,7 +25,6 @@ import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
-import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import kotlinx.coroutines.CoroutineScope
@@ -157,13 +156,30 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             instance?.get()?.enterSystemPipInternal(lastPipAspectW, lastPipAspectH)
         }
 
-        fun notifyPipModeChanged(active: Boolean) {
-            instance?.get()?.trigger("pip-mode-changed", JSObject().put("active", active))
+        private fun dispatchWebEvent(name: String, detailJson: String) {
             val wv = hostWebView?.get() ?: return
             wv.post {
-                val js = "window.dispatchEvent(new CustomEvent('downplay:pip-mode-changed',{detail:{active:$active}}));"
+                val js = "window.dispatchEvent(new CustomEvent('downplay:$name',{detail:$detailJson}));"
                 runCatching { wv.evaluateJavascript(js, null) }
             }
+        }
+
+        private fun buildPipParams(aspectW: Int, aspectH: Int): PictureInPictureParams.Builder {
+            val safeW = aspectW.coerceAtLeast(1)
+            val safeH = aspectH.coerceAtLeast(1)
+            // Android requires PiP aspect ratio within [1/2.39, 2.39/1]
+            val ratioFloat = safeW.toFloat() / safeH.toFloat()
+            val rational = when {
+                ratioFloat > 2.35f -> Rational(235, 100)
+                ratioFloat < 0.43f -> Rational(43, 100)
+                else -> Rational(safeW, safeH)
+            }
+            return PictureInPictureParams.Builder().setAspectRatio(rational)
+        }
+
+        fun notifyPipModeChanged(active: Boolean) {
+            instance?.get()?.trigger("pip-mode-changed", JSObject().put("active", active))
+            dispatchWebEvent("pip-mode-changed", "{active:$active}")
         }
 
         fun keepWebViewAliveInBackground() {
@@ -205,15 +221,10 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    private var pendingLoginInvoke: Invoke? = null
-
-    @Volatile
     private var pendingPermissionInvoke: Invoke? = null
 
     @Volatile
     private var pendingFolderInvoke: Invoke? = null
-
-    private var pendingFullscreenSensorRunnable: Runnable? = null
 
     override fun load(webView: WebView) {
         super.load(webView)
@@ -221,34 +232,19 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         hostWebView = WeakReference(webView)
         ShareIntentHandler.setListener { url ->
             trigger("shared-url", JSObject().put("url", url))
-            val quoted = JSONObject.quote(url)
-            hostWebView?.get()?.let { wv ->
-                wv.post {
-                    val js = "window.dispatchEvent(new CustomEvent('downplay:shared-url',{detail:{url:$quoted}}));"
-                    runCatching { wv.evaluateJavascript(js, null) }
-                }
-            }
+            dispatchWebEvent("shared-url", "{url:${JSONObject.quote(url)}}")
         }
         PlaybackService.actionCallback = { action, posMs ->
             val obj = JSObject().put("action", action)
             if (posMs != null) obj.put("positionMs", posMs)
             trigger("playback-action", obj)
-            val quotedAction = JSONObject.quote(action)
             val posJson = posMs?.toString() ?: "null"
-            hostWebView?.get()?.let { wv ->
-                wv.post {
-                    val js = "window.dispatchEvent(new CustomEvent('downplay:playback-action',{detail:{action:$quotedAction,positionMs:$posJson}}));"
-                    runCatching { wv.evaluateJavascript(js, null) }
-                }
-            }
+            dispatchWebEvent("playback-action", "{action:${JSONObject.quote(action)},positionMs:$posJson}")
         }
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
         super.onDestroy(activity)
-        pendingFullscreenSensorRunnable?.let { this.activity.window?.decorView?.removeCallbacks(it) }
-        pendingFullscreenSensorRunnable = null
-        pendingLoginInvoke = null
         pendingPermissionInvoke = null
         pendingFolderInvoke = null
         if (instance?.get() === this) {
@@ -438,7 +434,6 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openLoginBrowser(invoke: Invoke) {
         val args = invoke.parseArgs(LoginBrowserArgs::class.java)
-        pendingLoginInvoke = invoke
         val intent = Intent(activity, LoginBrowserActivity::class.java).apply {
             putExtra(LoginBrowserActivity.EXTRA_PROVIDER, args.provider)
             putExtra(LoginBrowserActivity.EXTRA_URL, args.url)
@@ -448,7 +443,6 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
 
     @app.tauri.annotation.ActivityCallback
     fun onLoginBrowserResult(invoke: Invoke, result: androidx.activity.result.ActivityResult) {
-        pendingLoginInvoke = null
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             invoke.resolve(
@@ -529,11 +523,11 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
             putExtra(PlaybackService.EXTRA_HAS_PREVIOUS, args.hasPrevious)
             putExtra(PlaybackService.EXTRA_HAS_NEXT, args.hasNext)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !PlaybackService.isForegroundRunning) {
+        if (!PlaybackService.isForegroundRunning) {
             ContextCompat.startForegroundService(activity, intent)
         } else {
             val started = runCatching { activity.startService(intent) }.isSuccess
-            if (!started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (!started) {
                 runCatching { ContextCompat.startForegroundService(activity, intent) }
             }
         }
@@ -599,8 +593,6 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             val window = activity.window
             val decor = window.decorView
-            pendingFullscreenSensorRunnable?.let { decor.removeCallbacks(it) }
-            pendingFullscreenSensorRunnable = null
             val controller = WindowCompat.getInsetsController(window, decor)
             if (args.enabled) {
                 controller.systemBarsBehavior =
@@ -716,11 +708,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
                 putExtra(DownloadService.EXTRA_SPEED, args.speed)
             }
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(activity, intent)
-                } else {
-                    activity.startService(intent)
-                }
+                ContextCompat.startForegroundService(activity, intent)
             }
         } else {
             DownloadService.isDownloading = false
@@ -731,18 +719,8 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun enterSystemPipInternal(aspectW: Int, aspectH: Int): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        val safeW = aspectW.coerceAtLeast(1)
-        val safeH = aspectH.coerceAtLeast(1)
-        // Android requires PiP aspect ratio within [1/2.39, 2.39/1]
-        val ratioFloat = safeW.toFloat() / safeH.toFloat()
-        val rational = when {
-            ratioFloat > 2.35f -> Rational(235, 100)
-            ratioFloat < 0.43f -> Rational(43, 100)
-            else -> Rational(safeW, safeH)
-        }
         return runCatching {
-            val builder = PictureInPictureParams.Builder().setAspectRatio(rational)
+            val builder = buildPipParams(aspectW, aspectH)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 builder.setAutoEnterEnabled(autoPipOnLeave)
                 builder.setSeamlessResizeEnabled(true)
@@ -769,8 +747,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             activity.runOnUiThread {
                 runCatching {
-                    val builder = PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(lastPipAspectW, lastPipAspectH))
+                    val builder = buildPipParams(lastPipAspectW, lastPipAspectH)
                         .setAutoEnterEnabled(args.enabled)
                     activity.setPictureInPictureParams(builder.build())
                 }
@@ -852,8 +829,9 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
 
     fun onHostActivityResult(requestCode: Int, resultCode: Int, data: Intent? = null) {
         if (requestCode == MediaStoreBridge.REQ_DELETE_MEDIA) {
-            MediaStoreBridge.pendingDeleteCallback?.invoke(resultCode == Activity.RESULT_OK)
+            val cb = MediaStoreBridge.pendingDeleteCallback
             MediaStoreBridge.pendingDeleteCallback = null
+            cb?.invoke(resultCode == Activity.RESULT_OK)
         } else if (requestCode == REQ_PICK_FOLDER) {
             val pending = pendingFolderInvoke ?: return
             pendingFolderInvoke = null

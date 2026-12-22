@@ -394,8 +394,12 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             );
           }
         }
-      } catch (err: any) {
-        if (err?.name !== 'AbortError') {
+      } catch (err: unknown) {
+        const errName =
+          err && typeof err === 'object' && 'name' in err
+            ? (err as { name?: unknown }).name
+            : undefined;
+        if (errName !== 'AbortError') {
           setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_MATCH'));
         }
       } finally {
@@ -435,7 +439,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         setPlaylist(loaded);
         setFolderName(sanitizeFolderName(loaded.title));
         runMatching(loaded, matchMode);
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (loadRequestIdRef.current !== reqId) return;
         setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_IMPORT'));
       } finally {
@@ -693,7 +697,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       setPlaylist(loaded);
       setFolderName(sanitizeFolderName(loaded.title));
       runMatching(loaded, matchMode);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setSourceError(extractRawErrorMessage(err, 'ERR_GENERIC_PARSE'));
     } finally {
       setLoadingSource(false);
@@ -970,8 +974,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                                       const parsed = JSON.parse(res.scrapedJson) as ExternalPlaylist;
                                       if (parsed && Array.isArray(parsed.tracks)) {
                                         setPlaylist(parsed);
+                                        setFolderName(sanitizeFolderName(parsed.title));
                                         setSelectedIndices(new Set(parsed.tracks.map((_, idx) => idx)));
                                         setSourceError(null);
+                                        runMatching(parsed, matchMode);
                                         return;
                                       }
                                     } catch {

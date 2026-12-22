@@ -38,18 +38,16 @@ class DownloadService : Service() {
         var isDownloading: Boolean = false
 
         internal fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                    val ch = NotificationChannel(
-                        CHANNEL_ID,
-                        "Downloads",
-                        NotificationManager.IMPORTANCE_LOW
-                    ).apply {
-                        setShowBadge(false)
-                    }
-                    nm.createNotificationChannel(ch)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "Downloads",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    setShowBadge(false)
                 }
+                nm.createNotificationChannel(ch)
             }
         }
 

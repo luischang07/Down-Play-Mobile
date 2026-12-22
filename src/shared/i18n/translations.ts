@@ -28,6 +28,8 @@ export interface TranslationSchema {
     play: string;
     close: string;
     pickFolderTitle: string;
+    previous: string;
+    next: string;
   };
   app: {
     downloadComplete: string;
@@ -103,6 +105,8 @@ export interface TranslationSchema {
     trimStartLabel: string;
     trimEndLabel: string;
     trimInvalidError: string;
+    trimZoomIn: string;
+    trimZoomReset: string;
     splitChaptersLabel: (count: number) => string;
     splitChaptersHint: string;
     subtitlesLabel: string;
@@ -201,6 +205,8 @@ export interface TranslationSchema {
     customRename: string;
     customAddTo: string;
     customRemoveFromPlaylist: string;
+    swipePlaylistLabel: string;
+    swipeRemoveLabel: string;
     customEmptyPlaylists: string;
     customEmptyTracks: string;
     sortLabel: string;
@@ -276,6 +282,8 @@ export interface TranslationSchema {
     lyricsTranslating: string;
     lyricsTranslateOffline: string;
     lyricsImportLrcBtn: string;
+    lyricsEmptyFileError: string;
+    lyricsFileTooLargeError: string;
     lyricsSearchPlaceholder: string;
     lyricsSearchBtn: string;
     lyricsSearchEmpty: string;

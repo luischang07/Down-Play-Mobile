@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command as StdCommand, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, RwLock as StdRwLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock as AsyncRwLock;
@@ -101,25 +100,8 @@ fn playlist_order_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-/// Atomically records `file_name -> playlist_index` in `<dir>/.downplay-order.json`.
-pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
-    if !file_path.is_file() {
-        return;
-    }
-    let Some(dir) = file_path.parent() else {
-        return;
-    };
-    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
-        return;
-    };
-    let key = file_name.to_lowercase();
+fn write_playlist_order_map(dir: &Path, map: &HashMap<String, u32>) {
     let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
-    let _guard = playlist_order_lock().lock().ok();
-    let mut map: HashMap<String, u32> = std::fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    map.insert(key, playlist_index);
     let mut entries: Vec<(&String, &u32)> = map.iter().collect();
     entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
     let mut json = String::from("{\n");
@@ -140,6 +122,28 @@ pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
     if std::fs::write(&tmp_path, json).is_ok() {
         let _ = std::fs::rename(&tmp_path, &manifest_path);
     }
+}
+
+/// Atomically records `file_name -> playlist_index` in `<dir>/.downplay-order.json`.
+pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
+    if !file_path.is_file() {
+        return;
+    }
+    let Some(dir) = file_path.parent() else {
+        return;
+    };
+    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let key = file_name.to_lowercase();
+    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
+    let _guard = playlist_order_lock().lock().ok();
+    let mut map: HashMap<String, u32> = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    map.insert(key, playlist_index);
+    write_playlist_order_map(dir, &map);
 }
 
 /// Atomically removes a file's entry from `<dir>/.downplay-order.json` if present.
@@ -165,26 +169,7 @@ pub fn remove_playlist_order_entry(file_path: &Path) {
     if map.remove(&key).is_none() {
         return;
     }
-    let mut entries: Vec<(&String, &u32)> = map.iter().collect();
-    entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
-    let mut json = String::from("{\n");
-    for (i, (k, v)) in entries.iter().enumerate() {
-        if let Ok(escaped_k) = serde_json::to_string(k) {
-            json.push_str("  ");
-            json.push_str(&escaped_k);
-            json.push_str(": ");
-            json.push_str(&v.to_string());
-            if i + 1 < entries.len() {
-                json.push(',');
-            }
-            json.push('\n');
-        }
-    }
-    json.push_str("}\n");
-    let tmp_path = dir.join(".downplay-order.json.tmp");
-    if std::fs::write(&tmp_path, json).is_ok() {
-        let _ = std::fs::rename(&tmp_path, &manifest_path);
-    }
+    write_playlist_order_map(dir, &map);
 }
 
 /// Reads `<dir>/.downplay-order.json` (lowercased filename -> 1-based playlist index).
@@ -244,7 +229,6 @@ pub struct EngineStatus {
 }
 
 static YT_DLP_LOCK: OnceLock<Arc<AsyncRwLock<()>>> = OnceLock::new();
-static ACTIVE_PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
 static ACTIVE_DOWNLOAD_IDS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static CANCELLED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static PAUSED_TASKS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -252,10 +236,6 @@ static YT_DLP_VERSION_CACHE: OnceLock<StdRwLock<Option<String>>> = OnceLock::new
 
 pub fn yt_dlp_lock() -> &'static Arc<AsyncRwLock<()>> {
     YT_DLP_LOCK.get_or_init(|| Arc::new(AsyncRwLock::new(())))
-}
-
-fn active_pids() -> &'static Mutex<HashMap<String, u32>> {
-    ACTIVE_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn active_download_ids() -> &'static Mutex<HashSet<String>> {
@@ -293,29 +273,6 @@ pub fn sanitize_filename(name: &str) -> Option<String> {
     }
 }
 
-pub fn kill_process_tree(pid: u32) {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = StdCommand::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .creation_flags(0x08000000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = StdCommand::new("kill")
-            .args(["-9", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
 pub fn cancel_download_task(app: &AppHandle, task_id: &str) -> bool {
     if let Ok(mut paused) = paused_tasks().lock() {
         paused.remove(task_id);
@@ -330,16 +287,7 @@ pub fn cancel_download_task(app: &AppHandle, task_id: &str) -> bool {
         }
     }
     let engine_cancelled = engine::for_app(app).cancel(task_id);
-    let pid_opt = active_pids()
-        .lock()
-        .ok()
-        .and_then(|mut map| map.remove(task_id));
-    if let Some(pid) = pid_opt {
-        kill_process_tree(pid);
-        true
-    } else {
-        engine_cancelled || is_registered
-    }
+    engine_cancelled || is_registered
 }
 
 pub fn pause_download_task(app: &AppHandle, task_id: &str) -> bool {
@@ -353,16 +301,7 @@ pub fn pause_download_task(app: &AppHandle, task_id: &str) -> bool {
         }
     }
     let engine_cancelled = engine::for_app(app).cancel(task_id);
-    let pid_opt = active_pids()
-        .lock()
-        .ok()
-        .and_then(|mut map| map.remove(task_id));
-    if let Some(pid) = pid_opt {
-        kill_process_tree(pid);
-        true
-    } else {
-        engine_cancelled || is_registered
-    }
+    engine_cancelled || is_registered
 }
 
 pub async fn get_engine_status(app: &AppHandle) -> EngineStatus {
@@ -517,128 +456,6 @@ pub fn extract_or_get_cached_thumbnail(
     None
 }
 
-/// Builds (and caches) a lightweight video-only still-image MP4 matching an audio track's duration
-/// so a muted PiP `<video>` has finite duration and seeking without touching the main audio stream.
-pub fn prepare_or_get_cached_audio_pip_video(
-    engine: Option<&dyn MediaEngine>,
-    media_path: &Path,
-    cache_dir: &Path,
-    size_bytes: u64,
-    created_at: u64,
-    duration_secs: Option<f64>,
-) -> Option<PathBuf> {
-    let valid_duration = duration_secs.filter(|d| d.is_finite() && *d > 0.5);
-    let mut hasher = DefaultHasher::new();
-    media_path.to_string_lossy().hash(&mut hasher);
-    size_bytes.hash(&mut hasher);
-    created_at.hash(&mut hasher);
-    if let Some(d) = valid_duration {
-        d.round().to_bits().hash(&mut hasher);
-    }
-    let key = format!("pip_v6_{:016x}", hasher.finish());
-
-    let mp4_path = cache_dir.join(format!("{key}.mp4"));
-    if mp4_path.is_file() {
-        if let Ok(meta) = mp4_path.metadata() {
-            if meta.len() > 0 {
-                return Some(mp4_path);
-            }
-        }
-    }
-
-    static PIP_KEY_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    let key_lock = PIP_KEY_LOCKS
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .ok()
-        .map(|mut map| {
-            map.entry(key.clone())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        });
-    let _guard = key_lock.as_ref().and_then(|m| m.lock().ok());
-    if mp4_path.is_file() {
-        if let Ok(meta) = mp4_path.metadata() {
-            if meta.len() > 0 {
-                return Some(mp4_path);
-            }
-        }
-    }
-
-    let eng = engine?;
-    let parent = media_path.parent();
-    let stem = media_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let mut cover_path: Option<PathBuf> = None;
-    if let Some(dir) = parent {
-        for ext in ["jpg", "jpeg", "png", "webp"] {
-            let cand = dir.join(format!("{stem}.{ext}"));
-            if cand.is_file() {
-                cover_path = Some(cand);
-                break;
-            }
-        }
-    }
-    if cover_path.is_none() {
-        cover_path = extract_or_get_cached_thumbnail(
-            Some(eng),
-            media_path,
-            cache_dir,
-            false,
-            size_bytes,
-            created_at,
-        );
-    }
-
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_path = cache_dir.join(format!("{key}.{}.{}.tmp.mp4", std::process::id(), nanos));
-    let mut args = vec!["-y".to_string(), "-loglevel".to_string(), "error".to_string()];
-    if let Some(dur) = valid_duration {
-        let dur_str = format!("{dur:.2}");
-        if let Some(ref cover) = cover_path {
-            args.extend(["-loop".into(), "1".into(), "-framerate".into(), "1".into(), "-t".into(), dur_str, "-i".into(), cover.to_string_lossy().to_string()]);
-        } else {
-            args.extend(["-f".into(), "lavfi".into(), "-t".into(), dur_str, "-i".into(), "color=c=#0b0d14:s=360x360:r=1".into()]);
-        }
-        args.extend(["-map".into(), "0:v:0".into(), "-an".into()]);
-    } else {
-        if let Some(ref cover) = cover_path {
-            args.extend(["-loop".into(), "1".into(), "-framerate".into(), "1".into(), "-i".into(), cover.to_string_lossy().to_string()]);
-        } else {
-            args.extend(["-f".into(), "lavfi".into(), "-i".into(), "color=c=#0b0d14:s=360x360:r=1".into()]);
-        }
-        args.extend(["-i".into(), media_path.to_string_lossy().to_string(), "-map".into(), "0:v:0".into(), "-an".into(), "-shortest".into()]);
-    }
-
-    args.extend([
-        "-vf".into(), "crop=min(iw\\,ih):min(iw\\,ih),scale=360:360,format=yuv420p".into(),
-        "-c:v".into(), "libx264".into(),
-        "-profile:v".into(), "main".into(),
-        "-level".into(), "3.1".into(),
-        "-preset".into(), "ultrafast".into(),
-        "-tune".into(), "stillimage".into(),
-        "-r".into(), "1".into(),
-        "-g".into(), "60".into(),
-        "-pix_fmt".into(), "yuv420p".into(),
-        "-movflags".into(), "+faststart".into(),
-        tmp_path.to_string_lossy().to_string(),
-    ]);
-
-    if let Ok(res) = eng.run_ffmpeg_blocking(args) {
-        if res.code == 0 && tmp_path.is_file() {
-            if let Ok(meta) = tmp_path.metadata() {
-                if meta.len() > 0 && std::fs::rename(&tmp_path, &mp4_path).is_ok() {
-                    return Some(mp4_path);
-                }
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&tmp_path);
-    None
-}
-
 /// Validates that a URL uses http:// or https://, does not start with '-', and contains no control chars.
 pub fn validate_http_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
@@ -675,84 +492,6 @@ pub fn find_in_system_path(exe_name: &str) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn binary_path_cache() -> &'static std::sync::RwLock<std::collections::HashMap<String, PathBuf>> {
-    static BINARY_PATH_CACHE: OnceLock<std::sync::RwLock<std::collections::HashMap<String, PathBuf>>> = OnceLock::new();
-    BINARY_PATH_CACHE.get_or_init(|| std::sync::RwLock::new(std::collections::HashMap::new()))
-}
-
-/// Resolves the path to a binary (yt-dlp, ffmpeg) in user app-data, bundled resources, debug bin/, or absolute PATH.
-pub fn resolve_binary_path(app: &AppHandle, binary_name: &str) -> Option<PathBuf> {
-    if let Ok(guard) = binary_path_cache().read() {
-        if let Some(cached) = guard.get(binary_name) {
-            if cached.is_file() {
-                return Some(cached.clone());
-            }
-        }
-    }
-
-    let resolved = resolve_binary_path_uncached(app, binary_name)?;
-    if let Ok(mut guard) = binary_path_cache().write() {
-        guard.insert(binary_name.to_string(), resolved.clone());
-    }
-    Some(resolved)
-}
-
-fn resolve_binary_path_uncached(app: &AppHandle, binary_name: &str) -> Option<PathBuf> {
-    let exe_name = if cfg!(target_os = "windows") {
-        format!("{binary_name}.exe")
-    } else {
-        binary_name.to_string()
-    };
-
-    if let Ok(local_data) = app.path().app_local_data_dir() {
-        let writable_bin = local_data.join("bin").join(&exe_name);
-        if writable_bin.is_file() {
-            return Some(writable_bin);
-        }
-    }
-
-    if let Ok(res_dir) = app.path().resource_dir() {
-        let candidates = [
-            res_dir.join("bin").join(&exe_name),
-            res_dir.join("_up_").join("bin").join(&exe_name),
-            res_dir.join(&exe_name),
-        ];
-        for path in candidates {
-            if path.is_file() {
-                return Some(path);
-            }
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    {
-        let dev_candidates = [
-            PathBuf::from("bin").join(&exe_name),
-            PathBuf::from("..").join("bin").join(&exe_name),
-        ];
-        for path in dev_candidates {
-            if let Ok(abs) = std::fs::canonicalize(&path) {
-                if abs.is_file() {
-                    return Some(abs);
-                }
-            }
-        }
-    }
-
-    find_in_system_path(&exe_name)
-}
-
-pub(crate) fn new_std_command(program: &Path) -> StdCommand {
-    let mut cmd = StdCommand::new(program);
-    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8:replace");
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    cmd
 }
 
 /// Updates `yt-dlp` via the mobile `MediaEngine` while holding an exclusive lock.
@@ -1367,93 +1106,6 @@ pub fn enrich_yt_dlp_error(raw: &str) -> String {
         format!("{truncated}...")
     } else {
         clean.to_string()
-    }
-}
-
-/// Tests whether the configured `cookies_file` or `cookies_browser` can be read by `yt-dlp`.
-pub async fn test_cookies_with_binary(
-    yt_dlp: &Path,
-    cookies_browser: Option<&str>,
-    cookies_file: Option<&str>,
-) -> CookieTestResult {
-    let raw_file = cookies_file.map(str::trim).filter(|s| !s.is_empty());
-    let (source, cookie_args) = if let Some(file_input) = raw_file {
-        let Some(valid_file) = validate_cookies_file(file_input) else {
-            return CookieTestResult {
-                ok: false,
-                source: "file".to_string(),
-                message: "Invalid or missing .txt cookies file.".to_string(),
-            };
-        };
-        ("file".to_string(), vec!["--cookies".to_string(), valid_file])
-    } else if let Some(browser) = cookies_browser.and_then(validate_cookies_browser) {
-        (
-            browser.to_string(),
-            vec!["--cookies-from-browser".to_string(), browser.to_string()],
-        )
-    } else {
-        return CookieTestResult {
-            ok: false,
-            source: "none".to_string(),
-            message: "No browser or cookies.txt configured.".to_string(),
-        };
-    };
-
-    let mut args = vec![
-        "--simulate".to_string(),
-        "--skip-download".to_string(),
-        "--no-playlist".to_string(),
-        "--no-warnings".to_string(),
-    ];
-    args.extend(cookie_args);
-    append_js_runtime_args(&mut args);
-    args.push("--".to_string());
-    args.push("https://www.youtube.com/watch?v=jNQXAC9IVRw".to_string());
-
-    let yt_dlp_buf = yt_dlp.to_path_buf();
-    let args_clone = args.clone();
-    let output = match tokio::task::spawn_blocking(move || new_std_command(&yt_dlp_buf).args(&args_clone).output()).await {
-        Ok(Ok(out)) => out,
-        Ok(Err(e)) => {
-            return CookieTestResult {
-                ok: false,
-                source,
-                message: format!("Failed to run yt-dlp: {e}"),
-            };
-        }
-        Err(e) => {
-            return CookieTestResult {
-                ok: false,
-                source,
-                message: format!("Failed to run yt-dlp: {e}"),
-            };
-        }
-    };
-
-    if output.status.success() {
-        CookieTestResult {
-            ok: true,
-            source,
-            message: String::new(),
-        }
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let raw = if !stderr.trim().is_empty() {
-            stderr.as_ref()
-        } else {
-            stdout.as_ref()
-        };
-        let enriched = enrich_yt_dlp_error(raw);
-        CookieTestResult {
-            ok: false,
-            source,
-            message: if enriched.is_empty() {
-                format!("yt-dlp exited with code {:?}", output.status.code())
-            } else {
-                enriched
-            },
-        }
     }
 }
 

@@ -1,8 +1,10 @@
 import type { ResumePlaybackMode } from '../../shared/types';
+import { STORAGE_KEYS } from '../../shared/constants/storageKeys.ts';
+import { normalizeMediaPathKey } from '../../shared/lib/pathKey.ts';
 import { isForbiddenObjectKey } from '../../shared/lib/safeUrl.ts';
 
-export const PLAYBACK_PROGRESS_KEY = 'downplay_playback_progress';
-export const MEDIA_META_KEY = 'downplay_media_meta';
+export const PLAYBACK_PROGRESS_KEY = STORAGE_KEYS.playbackProgress;
+export const MEDIA_META_KEY = STORAGE_KEYS.mediaMeta;
 
 const MAX_PROGRESS_ENTRIES = 500;
 const MAX_MEDIA_META_ENTRIES = 1000;
@@ -87,7 +89,7 @@ function getStorage(): Storage | null {
 }
 
 export function normalizeMediaKey(filePath: string): string {
-  return filePath.trim().replace(/\\/g, '/').toLowerCase();
+  return normalizeMediaPathKey(filePath);
 }
 
 function readJsonMap<T>(storageKey: string): Record<string, T> {

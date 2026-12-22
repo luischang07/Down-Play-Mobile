@@ -173,7 +173,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
 
     useEffect(() => {
       if (!translateOpen) return;
-      const onPointerDown = (e: MouseEvent) => {
+      const onPointerDown = (e: PointerEvent) => {
         const target = e.target as Node | null;
         if (!target) return;
         if (
@@ -184,8 +184,8 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         }
         setTranslateOpen(false);
       };
-      document.addEventListener('mousedown', onPointerDown);
-      return () => document.removeEventListener('mousedown', onPointerDown);
+      document.addEventListener('pointerdown', onPointerDown);
+      return () => document.removeEventListener('pointerdown', onPointerDown);
     }, [translateOpen]);
     const [translateMode, setTranslateMode] = useState<LyricsTranslateMode>(loadTranslateMode);
     const [translateLang, setTranslateLang] = useState<string>(() => {
@@ -643,7 +643,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       try {
         const text = await file.text();
         if (!text.trim()) {
-          setSearchError('Empty .lrc file.');
+          setSearchError(t.player.lyricsEmptyFileError);
           return;
         }
         const ok = await lyrics.applyManualLyrics(text);

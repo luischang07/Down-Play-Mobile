@@ -2,7 +2,6 @@ package com.downplay.mobile
 
 import android.content.Intent
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
@@ -15,10 +14,8 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      window.attributes = window.attributes.apply {
-        rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE
-      }
+    window.attributes = window.attributes.apply {
+      rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE
     }
     ShareIntentHandler.handleIntent(intent)
   }
@@ -40,7 +37,7 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
-    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+    val inPip = isInPictureInPictureMode
     if (PlaybackService.isActivelyPlaying || DownloadService.isDownloading || inPip) {
       DownPlayPlugin.keepWebViewAliveInBackground()
     }
@@ -48,7 +45,7 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     super.onStop()
-    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+    val inPip = isInPictureInPictureMode
     if (PlaybackService.isActivelyPlaying || DownloadService.isDownloading || inPip) {
       DownPlayPlugin.keepWebViewAliveInBackground()
     }

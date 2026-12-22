@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
+import { useLanguage } from '../../../app/providers/LanguageContext';
 import {
   formatSecondsToTimestamp,
   partsToSeconds,
@@ -104,6 +105,7 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
   endLabel,
   onChange
 }) => {
+  const { t } = useLanguage();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const dragWindowRef = useRef<{
     windowStart: number;
@@ -263,8 +265,8 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
                 <button
                   type="button"
                   onClick={() => setZoomed((z) => !z)}
-                  title={isZoomed ? 'Reset zoom' : 'Zoom to selection'}
-                  aria-label={isZoomed ? 'Reset zoom' : 'Zoom to selection'}
+                  title={isZoomed ? t.analyzer.trimZoomReset : t.analyzer.trimZoomIn}
+                  aria-label={isZoomed ? t.analyzer.trimZoomReset : t.analyzer.trimZoomIn}
                   className={`p-0.5 rounded border transition-colors ${
                     isZoomed
                       ? 'bg-rose-500/20 border-rose-500/50 text-rose-400'

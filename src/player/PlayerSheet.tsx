@@ -36,9 +36,9 @@ import {
   SubtitleStyleConfig,
 } from '../features/player/domain/subtitleStyle';
 import { PlatformService, SidecarSubtitle } from '../infrastructure/platform/platform';
-import { RepeatMode } from '../features/player/ui/AudioPlayerBar';
+import type { RepeatMode, VideoSlotRect } from '../shared/types';
 import { useLanguage } from '../app/providers/LanguageContext';
-import { VideoSlotRect } from './FloatingCorner';
+
 import { SegmentedPills } from '../shared/ui/SegmentedPills';
 import { getPlaybackTime, usePlaybackTime } from './playbackTimeStore';
 

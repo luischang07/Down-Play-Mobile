@@ -23,7 +23,6 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -115,15 +114,21 @@ object V8ChallengeServer {
 
                 val secret = generateToken()
                 val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
-                serverSocket = ss
-                port = ss.localPort
-                token = secret
-
-                val dir = writePluginFiles(ctx, port, secret)
-                pluginRootDir = dir
-                startAcceptLoop(ss)
-                Log.i(TAG, "V8 challenge server ready on 127.0.0.1:$port")
-                dir.absolutePath
+                try {
+                    val boundPort = ss.localPort
+                    val dir = writePluginFiles(ctx, boundPort, secret)
+                    serverSocket = ss
+                    token = secret
+                    startAcceptLoop(ss)
+                    port = boundPort
+                    pluginRootDir = dir
+                    Log.i(TAG, "V8 challenge server ready on 127.0.0.1:$boundPort")
+                    dir.absolutePath
+                } catch (t: Throwable) {
+                    serverSocket = null
+                    runCatching { ss.close() }
+                    throw t
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -134,9 +139,7 @@ object V8ChallengeServer {
     }
 
     private fun generateToken(): String {
-        val bytes = ByteArray(18)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return secureRandomHex(18)
     }
 
     private fun ensureIsolateLocked(sb: JavaScriptSandbox): JavaScriptIsolate {
@@ -465,7 +468,12 @@ object V8ChallengeServer {
                         }
                     }
                     if (!tmp.renameTo(cacheFile)) {
+                        val copied = runCatching {
+                            tmp.copyTo(cacheFile, overwrite = true)
+                            true
+                        }.getOrDefault(false)
                         runCatching { tmp.delete() }
+                        if (!copied) runCatching { cacheFile.delete() }
                     }
                     prunePlayerCache()
                 } catch (e: CancellationException) {

@@ -45,7 +45,3 @@ pub fn for_app(app: &AppHandle) -> Arc<dyn MediaEngine> {
     }
 }
 
-#[cfg(not(target_os = "android"))]
-pub fn stub_engine() -> Arc<dyn MediaEngine> {
-    Arc::new(stub::StubMediaEngine)
-}

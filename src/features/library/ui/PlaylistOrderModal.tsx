@@ -133,12 +133,12 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
         setRows(initialRows);
         setJsonDraft(raw.trim() ? raw : serializeRowsToJson(initialRows));
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (cancelled) return;
         const initialRows = buildRowsFromOrderMap(currentItems, {});
         setRows(initialRows);
         setJsonDraft(serializeRowsToJson(initialRows));
-        setError(err?.message || 'Error');
+        setError(err instanceof Error ? err.message : typeof err === 'string' && err ? err : 'Error');
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -551,8 +551,8 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
       await PlatformService.savePlaylistOrderJson(folderPath, payload);
       await onSaved();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || 'Error');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : typeof err === 'string' && err ? err : 'Error');
     } finally {
       setIsSaving(false);
     }

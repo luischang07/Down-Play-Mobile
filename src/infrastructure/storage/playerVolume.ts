@@ -1,10 +1,12 @@
+import { STORAGE_KEYS } from '../../shared/constants/storageKeys.ts';
+
 export interface SavedPlayerVolume {
   volume: number;
   muted: boolean;
   lastVolume: number;
 }
 
-const VOLUME_STORAGE_KEY = 'downplay_player_volume';
+const VOLUME_STORAGE_KEY = STORAGE_KEYS.playerVolume;
 
 export function clampVolume(value: number, fallback = 1): number {
   if (!Number.isFinite(value)) return fallback;

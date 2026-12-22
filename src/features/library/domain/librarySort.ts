@@ -1,6 +1,8 @@
+import { STORAGE_KEYS } from '../../../shared/constants/storageKeys.ts';
+
 export type LibrarySortMode = 'playlist' | 'newest' | 'oldest' | 'name' | 'size';
 
-export const LIBRARY_SORT_STORAGE_KEY = 'downplay.library.sort';
+export const LIBRARY_SORT_STORAGE_KEY = STORAGE_KEYS.librarySort;
 
 const VALID_SORT_MODES = new Set<LibrarySortMode>(['playlist', 'newest', 'oldest', 'name', 'size']);
 

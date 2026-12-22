@@ -396,8 +396,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   } else if (res.error) {
                     onShowToast(res.error, 'error');
                   }
-                } catch (e: any) {
-                  onShowToast(e?.message || ms.youtubeLoginFailed, 'error');
+                } catch (e: unknown) {
+                  const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+                  onShowToast(msg || ms.youtubeLoginFailed, 'error');
                 } finally {
                   setSigningInYoutube(false);
                 }

@@ -64,8 +64,8 @@ export const AboutView: React.FC = () => {
         setAvailableUpdate(update);
         setUpdateState('available');
       }
-    } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || '';
+    } catch (err: unknown) {
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
       setUpdateError(msg || t.about.updateCheckFailed);
       setUpdateState('error');
     }
@@ -80,8 +80,8 @@ export const AboutView: React.FC = () => {
       await availableUpdate.downloadAndInstall((pct) => setDownloadPercent(pct));
       activeUpdateRef.current = null;
       setUpdateState('installed');
-    } catch (err: any) {
-      const msg = typeof err === 'string' ? err : err?.message || '';
+    } catch (err: unknown) {
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
       setUpdateError(msg || t.about.updateCheckFailed);
       setUpdateState('error');
     }

@@ -51,7 +51,7 @@ export function ThemedDropdown<T extends string>({
 
   useEffect(() => {
     if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
@@ -69,11 +69,17 @@ export function ThemedDropdown<T extends string>({
         setOpen(false);
       }
     };
-    window.addEventListener('mousedown', onMouseDown);
+    const onCloseModal = (e: Event) => {
+      e.preventDefault();
+      setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('downplay:close-modal', onCloseModal);
     return () => {
-      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('downplay:close-modal', onCloseModal);
     };
   }, [open, options, value, onChange]);
 
@@ -105,6 +111,7 @@ export function ThemedDropdown<T extends string>({
       {open && (
         <div
           role="listbox"
+          data-modal="true"
           aria-label={ariaLabel}
           style={{ transformOrigin: resolvedAlign === 'right' ? 'top right' : 'top left' }}
           className={`absolute ${

@@ -187,6 +187,11 @@ pub fn validate_external_playlist_url(raw: &str) -> Result<(&'static str, Url), 
     Err("ERR_IMPORT_UNSUPPORTED_SOURCE".to_string())
 }
 
+fn live_word_re() -> &'static Regex {
+    static LIVE_WORD_RE: OnceLock<Regex> = OnceLock::new();
+    LIVE_WORD_RE.get_or_init(|| Regex::new(r"(?i)\blive\b").expect("valid live regex"))
+}
+
 fn ssrf_safe_client() -> Result<&'static Client, String> {
     static SSRF_CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(c) = SSRF_CLIENT.get() {
@@ -216,7 +221,9 @@ fn ssrf_safe_client() -> Result<&'static Client, String> {
         .build()
         .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
     let _ = SSRF_CLIENT.set(client);
-    Ok(SSRF_CLIENT.get().expect("ssrf client initialized"))
+    SSRF_CLIENT
+        .get()
+        .ok_or_else(|| "Error inicializando cliente HTTP.".to_string())
 }
 
 fn extract_kind_and_id(path: &str, allowed_kinds: &[&str]) -> Option<(String, String)> {
@@ -1253,10 +1260,7 @@ pub fn is_fan_made_candidate(title: &str, uploader: &str, source_title: &str) ->
         }
     }
 
-    static LIVE_WORD_RE: OnceLock<Regex> = OnceLock::new();
-    let live_re = LIVE_WORD_RE.get_or_init(|| {
-        Regex::new(r"(?i)\blive\b").expect("valid live regex")
-    });
+    let live_re = live_word_re();
     if live_re.is_match(title) && !live_re.is_match(source_title) {
         return true;
     }
@@ -1375,10 +1379,7 @@ struct PreparedTrackQuery<'a> {
 
 impl<'a> PreparedTrackQuery<'a> {
     fn new(track: &'a ImportedTrack) -> Self {
-        static LIVE_WORD_YTM_RE: OnceLock<Regex> = OnceLock::new();
-        let live_re = LIVE_WORD_YTM_RE.get_or_init(|| {
-            Regex::new(r"(?i)\blive\b").expect("valid live regex")
-        });
+        let live_re = live_word_re();
         let full_tokens = normalized_tokens(&track.title);
         let core_title = strip_parenthetical_metadata(&track.title);
         let core_tokens = normalized_tokens(&core_title);
@@ -1485,10 +1486,7 @@ fn score_youtube_candidate_prepared(
         if has_unrequested_edition(&cand.title, &track.title) {
             score -= 45.0;
         }
-        static LIVE_WORD_YTM_RE: OnceLock<Regex> = OnceLock::new();
-        let live_re = LIVE_WORD_YTM_RE.get_or_init(|| {
-            Regex::new(r"(?i)\blive\b").expect("valid live regex")
-        });
+        let live_re = live_word_re();
         if live_re.is_match(&cand.title) && !prepared.title_has_live {
             score -= 45.0;
         }

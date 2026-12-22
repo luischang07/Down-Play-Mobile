@@ -4,7 +4,7 @@ import { AnimatePresence } from 'motion/react';
 import { Music } from 'lucide-react';
 import { DownloadTask, ResumePlaybackMode } from '../shared/types';
 import { PlatformService, SidecarSubtitle } from '../infrastructure/platform/platform';
-import { RepeatMode } from '../features/player/ui/AudioPlayerBar';
+import type { RepeatMode, VideoSlotRect } from '../shared/types';
 import { parseVttCues, VttCue } from '../features/player/domain/subtitleStyle';
 import {
   loadPlaybackPosition,
@@ -14,7 +14,7 @@ import {
   resolveMediaIsMusic,
 } from '../infrastructure/storage/playbackProgress';
 import { PlayerSheet } from './PlayerSheet';
-import { VideoSlotRect } from './FloatingCorner';
+
 import { MiniPlayerStrip } from './MiniPlayerStrip';
 import { isSafeLocalSidecarUrl, isSafeMediaImageUrl } from '../shared/lib/safeUrl';
 import { getPlaybackTime, resetPlaybackTime, setPlaybackTime } from './playbackTimeStore';

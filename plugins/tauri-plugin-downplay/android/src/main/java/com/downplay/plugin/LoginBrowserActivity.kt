@@ -22,7 +22,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
-import java.security.SecureRandom
 
 /**
  * Reusable in-app WebView browser for:
@@ -337,9 +336,7 @@ class LoginBrowserActivity : AppCompatActivity() {
     }
 
     private fun generateNonce(): String {
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return secureRandomHex(16)
     }
 
     private fun dp(value: Int): Int {

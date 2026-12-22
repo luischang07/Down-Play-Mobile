@@ -1,4 +1,9 @@
-export const CUSTOM_PLAYLISTS_STORAGE_KEY = 'downplay_custom_playlists';
+import { STORAGE_KEYS } from '../../shared/constants/storageKeys.ts';
+import { normalizeMediaPathKey } from '../../shared/lib/pathKey.ts';
+
+export { normalizeMediaPathKey };
+
+export const CUSTOM_PLAYLISTS_STORAGE_KEY = STORAGE_KEYS.customPlaylists;
 
 export interface CustomPlaylist {
   id: string;
@@ -16,10 +21,6 @@ function resolveStorage(adapter?: StorageAdapter): StorageAdapter | null {
   if (adapter) return adapter;
   if (typeof localStorage !== 'undefined') return localStorage;
   return null;
-}
-
-export function normalizeMediaPathKey(filePath: string): string {
-  return filePath.replace(/\\/g, '/').trim().toLowerCase();
 }
 
 export function loadCustomPlaylists(adapter?: StorageAdapter): CustomPlaylist[] {

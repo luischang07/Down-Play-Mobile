@@ -62,8 +62,8 @@ import { prefersReducedMotionNow } from '../../../shared/hooks/usePrefersReduced
 import { ModalSheet } from '../../../shared/ui/ModalSheet';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
-const LIBRARY_VIEW_MODE_KEY = 'downplay_library_view_mode_v1';
-const LYRICS_BATCH_CACHE_KEY = 'downplay_lyrics_batch_cache_v1';
+const LIBRARY_VIEW_MODE_KEY = STORAGE_KEYS.libraryViewMode;
+const LYRICS_BATCH_CACHE_KEY = STORAGE_KEYS.lyricsBatchCache;
 
 interface PersistedLyricsBatchEntry {
   audioSignature: string;
@@ -212,7 +212,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onSelectCustomId,
   onFileDeleted
 }) => {
-  const { language, t } = useLanguage();
+  const { t } = useLanguage();
   const [search, setSearch] = useState(filterQuery ?? '');
 
   useEffect(() => {
@@ -1407,7 +1407,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <>
               <ListPlus className="w-4 h-4 text-rose-400 flex-shrink-0" />
               <span className="text-[10px] font-semibold leading-none truncate max-w-full">
-                Playlist
+                {t.library.swipePlaylistLabel}
               </span>
             </>
           ) : (
@@ -1771,7 +1771,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
             const isCollapsing = Boolean(fileKey) && collapsingKeys.has(fileKey);
             const isSelected = Boolean(fileKey) && selectedFileKeys.has(fileKey);
-            const deleteLabel = language === 'es' ? 'Eliminar' : 'Delete';
+            const deleteLabel = t.library.deleteFileConfirmBtn;
             const swipeActions = (
               <>
                 {customPlaylistId && item.filePath ? (
@@ -1788,7 +1788,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   >
                     <X className="w-4 h-4 text-rose-400 flex-shrink-0" />
                     <span className="text-[10px] font-semibold leading-none truncate max-w-full">
-                      {language === 'es' ? 'Quitar' : 'Remove'}
+                      {t.library.swipeRemoveLabel}
                     </span>
                   </button>
                 ) : (
@@ -3016,7 +3016,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <span className="flex flex-col items-center justify-center gap-1 min-w-0">
                         <Trash2 className="w-4 h-4 flex-shrink-0" />
                         <span className="text-[10px] font-semibold leading-none truncate max-w-full">
-                          {language === 'es' ? 'Eliminar' : 'Delete'}
+                          {t.library.deleteFileConfirmBtn}
                         </span>
                       </span>
                     </HoldToConfirmButton>

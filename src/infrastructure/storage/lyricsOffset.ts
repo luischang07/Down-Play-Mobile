@@ -1,4 +1,6 @@
-export const LYRICS_OFFSET_STORAGE_PREFIX = 'downplay.lyrics.offset:';
+import { STORAGE_KEYS } from '../../shared/constants/storageKeys.ts';
+
+export const LYRICS_OFFSET_STORAGE_PREFIX = STORAGE_KEYS.lyricsOffsetPrefix;
 export const MIN_LYRICS_OFFSET_SECS = -30;
 export const MAX_LYRICS_OFFSET_SECS = 30;
 export const LYRICS_OFFSET_STEP_SECS = 0.5;

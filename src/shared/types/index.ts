@@ -103,3 +103,13 @@ export interface AppSettings {
   publicStorage?: boolean;
   wifiOnlyDownloads?: boolean;
 }
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export interface VideoSlotRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+

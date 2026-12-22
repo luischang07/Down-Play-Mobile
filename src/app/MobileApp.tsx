@@ -7,7 +7,7 @@ import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
 import { AnalyzerView, PersistedTrimState } from '../features/analyzer/ui/AnalyzerView';
-import type { RepeatMode } from '../features/player/ui/AudioPlayerBar';
+import type { RepeatMode } from '../shared/types';
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from '../infrastructure/platform/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from '../features/queue/domain/downloadEma';
 import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
@@ -65,8 +65,8 @@ const AboutView = React.lazy(() =>
 const SETTINGS_STORAGE_KEY = STORAGE_KEYS.settings;
 const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
 const RECENT_URLS_KEY = STORAGE_KEYS.recentUrls;
-const MINIMIZED_PLAYER_KEY = 'downplay_minimized_player_v1';
-const YOUTUBE_WELCOME_SEEN_KEY = 'downplay_yt_welcome_seen_v1';
+const MINIMIZED_PLAYER_KEY = STORAGE_KEYS.minimizedPlayer;
+const YOUTUBE_WELCOME_SEEN_KEY = STORAGE_KEYS.youtubeWelcomeSeen;
 
 interface PlaybackSessionState {
   task: DownloadTask;
@@ -809,14 +809,17 @@ export const MobileApp: React.FC = () => {
     const toStart = pending.filter((t) => !activeDownloadsRef.current.has(t.id)).slice(0, slots);
     if (toStart.length === 0) return;
 
+    let cancelled = false;
     (async () => {
       if (settings.wifiOnlyDownloads) {
         const net = await PlatformService.getNetworkStatus();
-        if (!net.connected || !net.isWifi) {
+        if (cancelled || !net.connected || !net.isWifi) {
           return;
         }
       }
+      if (cancelled) return;
       for (const task of toStart) {
+        if (cancelled || activeDownloadsRef.current.has(task.id)) continue;
         activeDownloadsRef.current.add(task.id);
         setTasks((prev) =>
           prev.map((t) => (t.id === task.id ? { ...t, status: 'downloading', progress: t.progress || 0 } : t))
@@ -839,7 +842,7 @@ export const MobileApp: React.FC = () => {
             cookiesFile: settings.cookiesFile,
             publicStorage: settings.publicStorage ?? true,
           }
-        ).catch((err) => {
+        ).catch((err: unknown) => {
           activeDownloadsRef.current.delete(task.id);
           setTasks((prev) =>
             prev.map((t) =>
@@ -849,6 +852,9 @@ export const MobileApp: React.FC = () => {
         });
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [tasks, settings]);
 
   // Add download handlers
