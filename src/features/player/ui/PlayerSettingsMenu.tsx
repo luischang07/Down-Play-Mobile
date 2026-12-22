@@ -50,6 +50,15 @@ interface PlayerSettingsMenuProps {
   buttonClassName?: string;
 }
 
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+
+function settingsViewDepth(view: SettingsMenuView): number {
+  if (!view || view === 'main') return 0;
+  if (view === 'subtitles' || view === 'speed') return 1;
+  if (view === 'sub-options') return 2;
+  return 3;
+}
+
 export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(({
   settingsView,
   setSettingsView,
@@ -69,6 +78,10 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
 }) => {
   const { t } = useLanguage();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const prevDepthRef = useRef<number>(0);
+  const currDepth = settingsViewDepth(settingsView);
+  const slideDir = currDepth >= prevDepthRef.current ? 1 : -1;
+  prevDepthRef.current = currDepth;
   const [anchorPos, setAnchorPos] = useState<{
     top?: number;
     bottom?: number;
@@ -179,8 +192,16 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
                   maxHeight: `${anchorPos.maxHeight}px`,
                   transformOrigin: anchorPos.origin,
                 }}
-                className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll bg-[#101726]/[0.96] border border-white/15 rounded-2xl shadow-2xl z-[95] text-xs text-white"
+                className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll overflow-x-hidden bg-[#101726]/[0.96] border border-white/15 rounded-2xl shadow-2xl z-[95] text-xs text-white"
               >
+                <AnimatePresence mode="wait" initial={false}>
+                  <m.div
+                    key={settingsView}
+                    initial={{ opacity: 0, x: slideDir * 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: slideDir * -8 }}
+                    transition={{ duration: 0.16, ease: EASE_OUT }}
+                  >
           {settingsView === 'main' && (
             <div className="py-1.5">
               {!isAudio && (
@@ -429,6 +450,8 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
               </div>
             );
           })()}
+                  </m.div>
+                </AnimatePresence>
               </m.div>
             )}
           </AnimatePresence>

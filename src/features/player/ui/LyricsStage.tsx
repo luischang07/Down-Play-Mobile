@@ -579,6 +579,12 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
       () =>
         lyrics.lines.map((line, idx) => {
           const isActive = idx === lyrics.activeIndex;
+          const dist = lyrics.activeIndex >= 0 ? Math.abs(idx - lyrics.activeIndex) : 0;
+          const focusTone = isActive
+            ? 'scale-[1.06] opacity-100 drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]'
+            : dist === 1
+              ? 'scale-100 opacity-55 hover:opacity-80'
+              : 'scale-[0.985] opacity-30 hover:opacity-75';
           const translated = translatedLines?.[idx];
           const showDualSub =
             translateMode === 'dual' &&
@@ -597,11 +603,7 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                 userScrollUntilRef.current = 0;
                 lyrics.seekTo(Math.max(0, line.time - lyrics.offsetSecs));
               }}
-              className={`block w-full max-w-[94%] text-left font-bold leading-snug tracking-tight transition-[transform,opacity] duration-200 ease-out origin-left ${lineSize} text-white ${
-                isActive
-                  ? 'scale-[1.06] opacity-100 drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]'
-                  : 'scale-100 opacity-40 hover:opacity-75'
-              }`}
+              className={`block w-full max-w-[94%] text-left font-bold leading-snug tracking-tight transition-[transform,opacity] duration-200 ease-out origin-left ${lineSize} text-white ${focusTone}`}
             >
               <span>{mainText}</span>
               {showDualSub && (
@@ -703,16 +705,16 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
           isOwnFullscreen && isAndroid ? 'fixed inset-0 z-[80]' : 'absolute inset-0 z-20'
         } flex overflow-hidden text-white select-none ${embedded ? '' : 'animate-fade-in'} ${className}`}
         style={{
-          background: `radial-gradient(120% 120% at 75% 30%, ${shade(rgb, 0.85)} 0%, ${shade(rgb, 0.55)} 45%, ${shade(rgb, 0.25)} 100%)`,
+          background: `radial-gradient(120% 120% at 75% 30% in oklch, ${shade(rgb, 0.85)} 0%, ${shade(rgb, 0.55)} 45%, ${shade(rgb, 0.25)} 100%)`,
           transition: 'background 0.6s ease'
         }}
       >
-        {/* Lightweight palette radial wash (avoids expensive mobile blur-3xl over scrolling lyrics) */}
+        {/* Lightweight oklch palette radial wash (avoids expensive mobile blur-3xl over scrolling lyrics) */}
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
           style={{
-            background: `radial-gradient(85% 65% at 25% 20%, rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.34) 0%, transparent 72%)`,
+            background: `radial-gradient(85% 65% at 25% 20% in oklch, rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.34) 0%, transparent 72%)`,
           }}
         />
         <div className="absolute inset-0 bg-black/25 pointer-events-none" />

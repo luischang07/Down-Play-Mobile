@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -575,22 +576,36 @@ export const QueueView: React.FC<QueueViewProps> = ({
 
       {/* Lista de descargas */}
       {filteredTasks.length === 0 ? (
-        <div className="ws-panel p-12 text-center space-y-3">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center">
+        <m.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+          className="ws-panel p-12 text-center space-y-3"
+        >
+          <m.div
+            initial={{ opacity: 0, scale: 0.88 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
+            className="w-12 h-12 mx-auto rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center"
+          >
             <Download className="w-5 h-5 text-slate-400" />
-          </div>
+          </m.div>
           <p className="text-sm font-medium text-slate-300">{t.queue.emptyMessage}</p>
           {onGoToAnalyzer && (
-            <button
+            <m.button
               type="button"
+              data-motion-button="true"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, delay: 0.04, ease: [0.23, 1, 0.32, 1] }}
               onClick={onGoToAnalyzer}
               className="btn-action-primary px-4 py-2 text-xs gap-1.5 mx-auto"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t.queue.newDownload}</span>
-            </button>
+            </m.button>
           )}
-        </div>
+        </m.div>
       ) : (
         <div className="space-y-2.5">
           {filteredTasks.map((task) => (

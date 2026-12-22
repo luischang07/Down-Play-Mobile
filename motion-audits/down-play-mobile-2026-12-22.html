@@ -1041,7 +1041,7 @@
           <tr>
             <td>Missing <code>&lt;MotionConfig reducedMotion="user"&gt;</code> + WAAPI/CSS reduced-motion gaps</td>
             <td><code>main.tsx:9</code><br><code>index.css:727</code><br><code>SegmentedPills.tsx:177</code></td>
-            <td>Wrap root in <code>&lt;MotionConfig reducedMotion="user"&gt;</code>, disable WAAPI pill travel when reduced, and guard all CSS loops.<br><span class="status-note">Phase 4: staged <code>src/shared/hooks/usePrefersReducedMotion.ts</code>; root &amp; CSS/WAAPI wiring next.</span></td>
+            <td>Wrap root in <code>&lt;MotionConfig reducedMotion="user"&gt;</code>, disable WAAPI pill travel when reduced, and guard all CSS loops.<br><span class="status-note">Implemented in v1.0.4–v1.0.6: <code>MotionConfig</code>, CSS guards, and WAAPI reduced-motion checks active.</span></td>
           </tr>
           <tr>
             <td><code>PlayerSheet</code> drag-to-minimize per-frame React re-render &amp; layout reads</td>
@@ -1056,7 +1056,7 @@
           <tr>
             <td>Unanimated modal, portal, and toast mounts &amp; exits</td>
             <td><code>MobileApp.tsx:1330</code><br><code>PlaylistImportModal.tsx:524</code><br><code>ToastStack.tsx:92</code></td>
-            <td>Route dialogs through <code>ModalSheet</code> (<code>AnimatePresence</code> enter/exit) and wrap <code>ToastStack</code> items in <code>AnimatePresence</code>.<br><span class="status-note">Phase 4: built reusable <code>src/shared/ui/ModalSheet.tsx</code>; call-site &amp; toast migration next.</span></td>
+            <td>Route dialogs through <code>ModalSheet</code> (<code>AnimatePresence</code> enter/exit) and wrap <code>ToastStack</code> items in <code>AnimatePresence</code>.<br><span class="status-note">Implemented in v1.0.4–v1.0.6: dialogs routed through <code>ModalSheet</code> and <code>ToastStack</code> wrapped in <code>AnimatePresence</code>.</span></td>
           </tr>
         </tbody>
       </table>

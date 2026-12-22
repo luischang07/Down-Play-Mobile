@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AnimatePresence,
   animate,
   m,
   useMotionValue,
@@ -121,6 +120,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
     const rotY = -p * 10;
     return `perspective(1200px) translate3d(${x.toFixed(1)}px, 0, 0) scale(${scale.toFixed(4)}) rotateY(${rotY.toFixed(2)}deg)`;
   });
+  const scrimOpacity = useTransform(progress, [0, 1], [0, 0.18]);
 
   const isElevated = isDrawerOpen || isDragging;
 
@@ -275,32 +275,29 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             {children}
           </main>
 
-          {/* Tap exposed card to close drawer */}
-          <AnimatePresence>
-            {isDrawerOpen && (
-              <m.div
-                key="drawer-dim-backdrop"
-                role="button"
-                tabIndex={0}
-                aria-label="Close drawer"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                onClick={() => {
-                  if (didDragRef.current) return;
-                  onCloseDrawer();
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onCloseDrawer();
-                  }
-                }}
-                className="absolute inset-0 z-30 bg-black/15 cursor-pointer"
-              />
-            )}
-          </AnimatePresence>
+          {/* Tap exposed card to close drawer — opacity tracks drag progress continuously */}
+          <m.div
+            role={isDrawerOpen ? 'button' : undefined}
+            tabIndex={isDrawerOpen ? 0 : -1}
+            aria-hidden={!isDrawerOpen}
+            aria-label={isDrawerOpen ? 'Close drawer' : undefined}
+            style={{
+              opacity: scrimOpacity,
+              pointerEvents: isDrawerOpen ? 'auto' : 'none',
+            }}
+            onClick={() => {
+              if (!isDrawerOpen || didDragRef.current) return;
+              onCloseDrawer();
+            }}
+            onKeyDown={(e) => {
+              if (!isDrawerOpen) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onCloseDrawer();
+              }
+            }}
+            className="absolute inset-0 z-30 bg-black cursor-pointer"
+          />
 
           {/* Layer 2: Bottom Stack locked inside content card */}
           <div className={isDrawerOpen ? 'pointer-events-none' : ''}>

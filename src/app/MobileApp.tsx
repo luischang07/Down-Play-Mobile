@@ -1367,9 +1367,14 @@ export const MobileApp: React.FC = () => {
         <div onTouchStart={(e) => e.stopPropagation()} className="space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400">
+              <m.div
+                initial={{ scale: 0.85, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+                className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400"
+              >
                 <LogIn className="w-4 h-4" />
-              </div>
+              </m.div>
               <h2 className="text-base font-bold text-[var(--text-primary)] leading-tight">
                 {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
               </h2>
@@ -1386,7 +1391,12 @@ export const MobileApp: React.FC = () => {
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
             {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeBody}
           </p>
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <m.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.18, delay: 0.03, ease: [0.23, 1, 0.32, 1] }}
+            className="flex items-center justify-end gap-2 pt-1"
+          >
             <button
               type="button"
               onClick={dismissYoutubeWelcome}
@@ -1403,7 +1413,7 @@ export const MobileApp: React.FC = () => {
               <LogIn className="w-3.5 h-3.5" />
               <span>{(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeSignIn}</span>
             </button>
-          </div>
+          </m.div>
         </div>
       </ModalSheet>
     </LanguageProvider>
