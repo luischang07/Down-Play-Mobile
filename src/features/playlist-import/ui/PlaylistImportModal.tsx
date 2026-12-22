@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalSheet } from '../../../shared/ui/ModalSheet';
 import {
   X,
   Link2,
@@ -178,7 +178,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   const [subLangs, setSubLangs] = useState<string[]>(d?.subLangs ?? []);
   const resetTimerRef = useRef<number | null>(null);
   const justResetRef = useRef(false);
-  const backdropMouseDownRef = useRef(false);
 
   const { existingAudioKeySet, existingVideoKeySet } = useMemo(() => {
     const allEntries = [...subLibraryEntries, ...rootLibraryEntries];
@@ -681,8 +680,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     };
   }, [matches, skipExisting, duplicateIndices, selectedIndices]);
 
-  if (!isOpen) return null;
-
   const handleParseText = async (overrideContent?: string, overrideFilename?: string) => {
     const content = overrideContent ?? textInput;
     if (!content.trim()) return;
@@ -749,30 +746,18 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     onClose();
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
-      onTouchStart={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        backdropMouseDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (backdropMouseDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropMouseDownRef.current = false;
-      }}
+  return (
+    <ModalSheet
+      open={isOpen}
+      onClose={onClose}
+      ariaLabel={t.importModal.title}
+      zIndexClassName="z-50"
+      backdropClassName="p-3 sm:p-6 bg-black/75 backdrop-blur-sm"
+      panelClassName="relative z-10 isolate w-full max-w-3xl max-h-[88vh] rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
     >
       <div
-        aria-hidden="true"
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm pointer-events-none"
-      />
-      <div
-        className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] w-full max-w-3xl max-h-[88vh] rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="flex flex-col flex-1 min-h-0 max-h-[88vh]"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
@@ -817,7 +802,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setMatchMode('audio')}
-                    className={`p-2.5 rounded-[7px] border text-left transition-all ${
+                    className={`p-2.5 rounded-[7px] border text-left transition-[background-color,border-color,opacity] ${
                       matchMode === 'audio'
                         ? 'bg-sky-500/15 border-sky-500/60'
                         : 'bg-white/[0.03] border-white/[0.08] opacity-75 hover:opacity-100'
@@ -832,7 +817,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setMatchMode('video')}
-                    className={`p-2.5 rounded-[7px] border text-left transition-all ${
+                    className={`p-2.5 rounded-[7px] border text-left transition-[background-color,border-color,opacity] ${
                       matchMode === 'video'
                         ? 'bg-rose-500/15 border-rose-500/60'
                         : 'bg-white/[0.03] border-white/[0.08] opacity-75 hover:opacity-100'
@@ -1115,13 +1100,13 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
                     <div
-                      className="h-full bg-rose-500 transition-all duration-300"
+                      className="h-full w-full origin-left bg-rose-500 transition-transform duration-300"
                       style={{
-                        width: `${
+                        transform: `scaleX(${
                           matchProgress.total > 0
-                            ? Math.round((matchProgress.completed / matchProgress.total) * 100)
+                            ? Math.min(1, Math.max(0, matchProgress.completed / matchProgress.total))
                             : 0
-                        }%`
+                        })`
                       }}
                     />
                   </div>
@@ -1447,7 +1432,6 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </ModalSheet>
   );
 };

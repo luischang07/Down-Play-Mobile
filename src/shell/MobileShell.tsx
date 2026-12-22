@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AnimatePresence,
   animate,
   m,
   useMotionValue,
@@ -233,63 +234,91 @@ export const MobileShell: React.FC<MobileShellProps> = ({
 
       {/* Layer 1: 3D Push-Over Content Card */}
       <m.div
-        className="relative z-10 w-full h-full bg-[var(--bg-app)] flex flex-col overflow-hidden"
+        className="relative z-10 w-full h-full"
         style={{
           transform: cardTransform,
           transformOrigin: 'left center',
-          borderRadius: isElevated ? '28px' : '0px',
-          boxShadow: isElevated
-            ? '-20px 18px 48px rgba(0, 0, 0, 0.45), -4px 0 14px rgba(0, 0, 0, 0.25)'
-            : 'none',
-          transition: 'border-radius 180ms ease-out, box-shadow 180ms ease-out',
           touchAction: isDrawerOpen ? 'none' : 'pan-y',
-          willChange: 'transform',
+          willChange: isElevated ? 'transform' : 'auto',
         }}
       >
-        <MobileHeader
-          currentTab={currentTab}
-          globalSpeed={globalSpeed}
-          onOpenDrawer={onOpenDrawer}
+        {/* Opacity-faded shadow layer (compositor-only, avoids box-shadow repaint) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[28px] transition-opacity duration-[180ms] ease-out"
+          style={{
+            opacity: isElevated ? 1 : 0,
+            boxShadow:
+              '-20px 18px 48px rgba(0, 0, 0, 0.45), -4px 0 14px rgba(0, 0, 0, 0.25)',
+          }}
         />
 
-        <main
-          ref={mainScrollRef}
-          onScroll={handleMainScroll}
-          className="flex-1 mobile-scroll px-4 py-3"
-          style={{ paddingBottom: 'calc(var(--stack-h, 72px) + 16px)' }}
+        <div
+          className="relative w-full h-full bg-[var(--bg-app)] flex flex-col overflow-hidden"
+          style={{
+            borderRadius: isElevated ? '28px' : '0px',
+            transition: 'border-radius 180ms ease-out',
+          }}
         >
-          {children}
-        </main>
-
-        {/* Tap exposed card to close drawer */}
-        {isDrawerOpen && (
-          <button
-            type="button"
-            aria-label="Close drawer"
-            onClick={() => {
-              if (didDragRef.current) return;
-              onCloseDrawer();
-            }}
-            className="absolute inset-0 z-30 bg-black/15 cursor-pointer"
-          />
-        )}
-
-        {/* Layer 2: Bottom Stack locked inside content card */}
-        <div className={isDrawerOpen ? 'pointer-events-none' : ''}>
-          <BottomStack
+          <MobileHeader
             currentTab={currentTab}
-            isKeyboardOpen={isKeyboardOpen}
-            hideSearchBar={hideSearchBar}
-            urlValue={urlValue}
-            filterQuery={filterQuery}
-            recentUrls={recentUrls}
-            isLoading={isLoading}
-            onUrlChange={onUrlChange}
-            onAnalyzeUrl={onAnalyzeUrl}
-            onFilterChange={onFilterChange}
-            onDeleteRecentUrl={onDeleteRecentUrl}
-            miniPlayerStrip={miniPlayerStrip}
+            globalSpeed={globalSpeed}
+            onOpenDrawer={onOpenDrawer}
           />
+
+          <main
+            ref={mainScrollRef}
+            onScroll={handleMainScroll}
+            className="flex-1 mobile-scroll px-4 py-3"
+            style={{ paddingBottom: 'calc(var(--stack-h, 72px) + 16px)' }}
+          >
+            {children}
+          </main>
+
+          {/* Tap exposed card to close drawer */}
+          <AnimatePresence>
+            {isDrawerOpen && (
+              <m.div
+                key="drawer-dim-backdrop"
+                role="button"
+                tabIndex={0}
+                aria-label="Close drawer"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                onClick={() => {
+                  if (didDragRef.current) return;
+                  onCloseDrawer();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onCloseDrawer();
+                  }
+                }}
+                className="absolute inset-0 z-30 bg-black/15 cursor-pointer"
+              />
+            )}
+          </AnimatePresence>
+
+          {/* Layer 2: Bottom Stack locked inside content card */}
+          <div className={isDrawerOpen ? 'pointer-events-none' : ''}>
+            <BottomStack
+              currentTab={currentTab}
+              isKeyboardOpen={isKeyboardOpen}
+              hideSearchBar={hideSearchBar}
+              urlValue={urlValue}
+              filterQuery={filterQuery}
+              recentUrls={recentUrls}
+              isLoading={isLoading}
+              onUrlChange={onUrlChange}
+              onAnalyzeUrl={onAnalyzeUrl}
+              onFilterChange={onFilterChange}
+              onDeleteRecentUrl={onDeleteRecentUrl}
+              miniPlayerStrip={miniPlayerStrip}
+            />
+          </div>
         </div>
       </m.div>
     </div>

@@ -1,0 +1,1133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Down-Play Mobile motion audit — 2026-12-22</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    /* ——— Fixed identity: COOL slate-graphite + chalk (near-achromatic) ——— */
+    --ink:        oklch(0.155 0.006 255);
+    --surface:    oklch(0.195 0.007 255);
+    --surface-2:  oklch(0.235 0.008 255);
+    --paper:      oklch(0.945 0.004 255);
+    --paper-dim:  oklch(0.800 0.006 255);
+    --muted:      oklch(0.680 0.008 255);
+    --faint:      oklch(0.505 0.008 255);
+    --line:       oklch(0.95 0.01 255 / 0.09);
+    --line-strong:oklch(0.95 0.01 255 / 0.16);
+
+    /* ——— Accent (NEUTRAL BY DEFAULT) ——— */
+    --accent:      var(--paper);
+    --accent-soft: var(--paper-dim);
+    --accent-tint: color-mix(in oklch, var(--paper) 12%, transparent);
+
+    /* ——— Severity (FIXED — never adaptive) ——— */
+    --crit:      oklch(0.655 0.185 25);
+    --crit-tint: oklch(0.655 0.185 25 / 0.15);
+    --imp:       oklch(0.805 0.125 78);
+    --imp-tint:  oklch(0.805 0.125 78 / 0.15);
+    --opp:       oklch(0.745 0.135 152);
+    --opp-tint:  oklch(0.745 0.135 152 / 0.15);
+
+    /* ——— Timing-budget ramp (FIXED — diagram + its legend only) ——— */
+    --t-good:  oklch(0.745 0.135 152);
+    --t-mid:   oklch(0.805 0.125 78);
+    --t-slow:  oklch(0.655 0.185 25);
+
+    /* ——— Verdict (FIXED — lens table) ——— */
+    --strong:  var(--opp);
+    --concern: var(--imp);
+    --problem: var(--crit);
+
+    /* ——— Spacing (4pt scale, semantic) ——— */
+    --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
+    --s6:32px; --s7:48px; --s8:64px; --s9:96px;
+
+    --display: "Familjen Grotesk", "Hanken Grotesk", system-ui, sans-serif;
+    --sans: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  /* ═══════════════ LIGHT-MODE OVERRIDES ═══════════════ */
+  :root:has(#theme-light:checked) {
+    --ink:        oklch(0.985 0.003 255);
+    --surface:    oklch(0.965 0.004 255);
+    --surface-2:  oklch(0.940 0.005 255);
+    --paper:      oklch(0.180 0.006 255);
+    --paper-dim:  oklch(0.330 0.008 255);
+    --muted:      oklch(0.475 0.010 255);
+    --faint:      oklch(0.640 0.009 255);
+    --line:       oklch(0.180 0.010 255 / 0.12);
+    --line-strong:oklch(0.180 0.010 255 / 0.22);
+
+    --crit:      oklch(0.555 0.195 25);
+    --crit-tint: oklch(0.555 0.195 25 / 0.12);
+    --imp:       oklch(0.580 0.155 78);
+    --imp-tint:  oklch(0.580 0.155 78 / 0.14);
+    --opp:       oklch(0.555 0.140 152);
+    --opp-tint:  oklch(0.555 0.140 152 / 0.13);
+
+    --t-good: oklch(0.555 0.140 152);
+    --t-mid:  oklch(0.580 0.155 78);
+    --t-slow: oklch(0.555 0.195 25);
+  }
+
+  :root:has(#theme-light:checked) .tf-dot-text { fill: oklch(0.985 0.003 255); }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: var(--accent-tint); }
+  a { color: var(--accent-soft); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+  .wrap { max-width: 1080px; margin: 0 auto; padding: clamp(40px, 6vw, 72px) clamp(20px, 5vw, 40px) 96px; }
+
+  .mono-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  code { font-family: var(--mono); font-size: 0.86em; color: var(--paper-dim); }
+
+  .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  /* ───────────── Global theme switch ───────────── */
+  .theme-switch { display: flex; justify-content: flex-end; margin-bottom: var(--s5); }
+  .theme-switch__pill { display: inline-flex; align-items: center; gap: 0; border: 1px solid var(--line-strong); border-radius: 100px; overflow: hidden; }
+  .theme-switch__pill label { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); padding: 6px 14px; cursor: pointer; user-select: none; transition: background 0.15s ease, color 0.15s ease; }
+  #theme-dark:checked  ~ .theme-switch__pill label[for="theme-dark"],
+  #theme-light:checked ~ .theme-switch__pill label[for="theme-light"] { background: var(--accent-tint); color: var(--accent-soft); }
+
+  /* ───────────── Header ───────────── */
+  header.doc { padding-bottom: var(--s7); margin-bottom: var(--s8); border-bottom: 1px solid var(--line); }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted); display: inline-flex; align-items: center; gap: var(--s3);
+  }
+  .eyebrow::before { content: ""; width: 22px; height: 2px; background: var(--accent); display: inline-block; }
+  h1.title {
+    font-family: var(--display);
+    font-size: clamp(38px, 6vw, 60px);
+    font-weight: 700; letter-spacing: -0.025em; line-height: 1.02;
+    margin: var(--s5) 0 var(--s4); color: var(--paper); max-width: 19ch;
+  }
+  .lede { font-size: clamp(17px, 2.2vw, 19px); color: var(--paper-dim); max-width: 66ch; line-height: 1.6; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: var(--s6); margin-top: var(--s6); }
+  .meta-row .k { display: block; margin-bottom: 4px; }
+  .meta-row .v { font-size: 15px; color: var(--paper); }
+
+  .stats { display: flex; gap: clamp(20px, 4vw, 44px); margin-top: var(--s7); flex-wrap: wrap; }
+  .stat .num { font-family: var(--display); font-size: 40px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stat.crit .num { color: var(--crit); }
+  .stat.imp .num  { color: var(--imp); }
+  .stat.opp .num  { color: var(--opp); }
+  .stat .lbl { margin-top: var(--s2); }
+  .stat a { color: inherit; text-decoration: none; }
+  .stat a:hover .num { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+  /* ───────────── Section scaffolding ───────────── */
+  section { margin-bottom: var(--s9); }
+  .sec-index { font-family: var(--mono); font-size: 12px; letter-spacing: 0.16em; color: var(--accent-soft); }
+  h2.section-title {
+    font-family: var(--display);
+    font-size: clamp(24px, 3.4vw, 32px);
+    font-weight: 600; letter-spacing: -0.02em; line-height: 1.1;
+    margin: var(--s2) 0 var(--s4); color: var(--paper);
+  }
+  .section-sub { color: var(--paper-dim); max-width: 74ch; margin: 0 0 var(--s6); }
+  .section-sub em { color: var(--paper); font-style: italic; }
+
+  /* ───────────── Overall assessment ───────────── */
+  .assessment { border-top: 1px solid var(--line); padding-top: var(--s6); }
+  .assessment .mono-label { color: var(--accent-soft); }
+  .assessment p { font-family: var(--display); font-weight: 400; font-size: clamp(20px, 2.8vw, 26px); line-height: 1.42; letter-spacing: -0.01em; color: var(--paper); max-width: 36ch; margin: var(--s4) 0 0; }
+  .assessment p em { font-style: italic; color: var(--accent-soft); }
+
+  /* ───────────── Lens summary table ───────────── */
+  .lens-table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); }
+  .lens-table th, .lens-table td { padding: var(--s4) var(--s5); text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .lens-table tr:last-child td { border-bottom: none; }
+  .lens-table thead th { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+  .lens-table tbody tr:hover { background: oklch(0.95 0.01 255 / 0.018); }
+  .lens-name { font-weight: 600; color: var(--paper); width: 28%; }
+  .lens-name .who { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; font-size: 13.5px; }
+  .lens-name .weight { display: inline-block; margin-top: 6px; font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-soft); }
+  .lens-read { color: var(--paper-dim); }
+  .lens-read em { color: var(--paper); font-style: italic; }
+  .verdict { display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 500; }
+  .verdict::before { content: ""; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .v-strong  { color: var(--strong); }  .v-strong::before  { background: var(--strong); }
+  .v-concern { color: var(--concern); } .v-concern::before { background: var(--concern); }
+  .v-problem { color: var(--problem); } .v-problem::before { background: var(--problem); }
+  .v-mixed   { color: var(--muted); }   .v-mixed::before   { background: var(--muted); }
+
+  /* ───────────── Timing-budget diagram ───────────── */
+  .timing-grid { display: grid; grid-template-columns: 1fr 320px; gap: clamp(28px, 5vw, 56px); align-items: start; }
+  @media (max-width: 860px) { .timing-grid { grid-template-columns: 1fr; } }
+  .timing-figure { width: 100%; height: auto; }
+  .timing-key h4 { margin: 0 0 var(--s4); }
+  .key-list { list-style: none; margin: 0 0 var(--s6); padding: 0; display: grid; gap: 2px; }
+  .key-list li { display: grid; grid-template-columns: 22px 1fr auto; align-items: baseline; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+  .key-list li:last-child { border-bottom: none; }
+  .key-list .kn { font-family: var(--mono); font-size: 12px; color: var(--paper); font-variant-numeric: tabular-nums; }
+  .key-list .ka { color: var(--paper-dim); }
+  .key-list .kt { font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+  .kt.good { color: var(--t-good); }
+  .kt.mid  { color: var(--t-mid); }
+  .kt.slow { color: var(--t-slow); }
+  .kt.none { color: var(--faint); }
+  .zone-defs { display: grid; gap: var(--s3); margin-top: var(--s5); }
+  .zone-def { display: grid; grid-template-columns: 12px 1fr; gap: var(--s3); align-items: start; }
+  .zone-def .dot { width: 11px; height: 11px; border-radius: 50%; margin-top: 6px; }
+  .zone-def .zt { font-weight: 600; color: var(--paper); }
+  .zone-def .zd { font-size: 13.5px; color: var(--muted); }
+  .whats-off { margin-top: var(--s5); padding-top: var(--s5); border-top: 1px solid var(--line); }
+  .whats-off .mono-label { color: var(--accent-soft); }
+  .whats-off p { margin: var(--s2) 0 0; color: var(--paper-dim); font-size: 14px; max-width: 60ch; }
+
+  /* ───────────── Per-lens sections ───────────── */
+  .lens-sec { margin-bottom: var(--s9); padding-top: var(--s6); border-top: 1px solid var(--line); }
+  .lens-sec__head { display: flex; align-items: baseline; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s2); }
+  .lens-sec__head h3 { font-family: var(--display); font-size: clamp(22px, 3vw, 28px); font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; margin: 0; color: var(--paper); }
+  .lens-sec__weight { font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-soft); border: 1px solid var(--line-strong); border-radius: 100px; padding: 4px 10px; }
+  .lens-sec__verdict { margin: 0 0 var(--s6); }
+
+  .lens-block { margin: var(--s6) 0; }
+  .lens-block > .mono-label { display: block; margin-bottom: var(--s4); }
+  .lens-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); max-width: 78ch; }
+  .lens-list li { display: grid; grid-template-columns: 22px 1fr; gap: var(--s2); align-items: start; color: var(--paper-dim); }
+  .lens-list .mk { font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+  .lens-list.good .mk { color: var(--strong); }
+  .lens-list.opp .mk  { color: var(--accent-soft); }
+  .lens-list li em { color: var(--paper); font-style: italic; }
+
+  .lens-take { margin-top: var(--s6); background: var(--surface-2); border-radius: 10px; padding: var(--s5); }
+  .lens-take .mono-label { color: var(--accent-soft); display: block; margin-bottom: var(--s2); }
+  .lens-take p { margin: 0; color: var(--paper); max-width: 70ch; }
+
+  .lens-empty { font-style: italic; color: var(--faint); padding: var(--s3) 0; }
+
+  /* ───────────── Finding rows (prose + live demo card) ───────────── */
+  .findings { display: flex; flex-direction: column; gap: var(--s5); }
+  .finding-row { display: grid; grid-template-columns: 1fr 380px; gap: clamp(24px, 3vw, 36px); align-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: clamp(22px, 3vw, 30px); }
+  .finding-row[data-sev="crit"] { border-color: var(--crit-tint); }
+  @media (max-width: 860px) { .finding-row { grid-template-columns: 1fr; } }
+
+  .find-tags { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-bottom: var(--s3); }
+  .severity { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 500; padding: 4px 9px; border-radius: 100px; }
+  .severity.crit { background: var(--crit-tint); color: var(--crit); }
+  .severity.imp  { background: var(--imp-tint);  color: var(--imp); }
+  .severity.opp  { background: var(--opp-tint);  color: var(--opp); }
+  .lens-chip { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); padding: 4px 9px; border: 1px solid var(--line-strong); border-radius: 100px; }
+  .find-title { font-family: var(--display); font-size: clamp(19px, 2.4vw, 23px); font-weight: 600; letter-spacing: -0.015em; line-height: 1.22; margin: 0 0 var(--s4); color: var(--paper); }
+  .find-body { display: grid; gap: var(--s4); }
+  .find-body p { margin: 0; color: var(--paper-dim); }
+  .find-body p em { color: var(--paper); font-style: italic; }
+  .find-body .label { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); display: block; margin-bottom: 3px; }
+  .fix { background: var(--surface-2); border-radius: 8px; padding: var(--s4) var(--s5); }
+  .fix .label { color: var(--accent-soft); }
+  .fix p { color: var(--paper); }
+  .find-loc { font-size: 13px; }
+
+  /* ───────────── Demo card (the centerpiece) ───────────── */
+  .demo { position: sticky; top: var(--s5); align-self: start; }
+  @media (max-width: 860px) { .demo { position: static; } }
+  .demo__bar { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
+  .demo__meta { min-width: 0; }
+  .demo__title { display: block; font-size: 13.5px; font-weight: 600; color: var(--paper); line-height: 1.3; }
+  .demo__timing { display: block; font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .demo__controls { display: flex; align-items: center; gap: var(--s3); flex-shrink: 0; }
+  .demo__loop { font-family: var(--mono); font-size: 12px; color: var(--faint); }
+
+  .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 100px; overflow: hidden; }
+  .seg label { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); padding: 4px 9px; cursor: pointer; user-select: none; transition: background 0.15s ease, color 0.15s ease; }
+  .demo input[id$="-a"]:checked ~ .demo__bar .seg label[for$="-a"],
+  .demo input[id$="-l"]:checked ~ .demo__bar .seg label[for$="-l"],
+  .demo input[id$="-d"]:checked ~ .demo__bar .seg label[for$="-d"] { background: var(--accent-tint); color: var(--accent-soft); }
+
+  .demo__stage {
+    --st-bg: var(--surface-2);
+    --st-fg: var(--paper);
+    --st-line: var(--line-strong);
+    --st-dim: color-mix(in oklch, var(--paper) 55%, transparent);
+    background: var(--st-bg); color: var(--st-fg);
+    border: 1px solid var(--line); border-radius: 10px;
+    padding: var(--s6) var(--s5); min-height: 168px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .demo input[id$="-l"]:checked ~ .demo__stage {
+    --st-bg: oklch(0.985 0.003 255);
+    --st-fg: oklch(0.180 0.006 255);
+    --st-line: oklch(0.180 0.010 255 / 0.18);
+    --st-dim: oklch(0.180 0.010 255 / 0.45);
+  }
+  .demo input[id$="-d"]:checked ~ .demo__stage {
+    --st-bg: oklch(0.180 0.006 255);
+    --st-fg: oklch(0.985 0.003 255);
+    --st-line: oklch(0.985 0.010 255 / 0.18);
+    --st-dim: oklch(0.985 0.010 255 / 0.50);
+  }
+
+  /* Generic demo primitives (themed strictly via --st-* stage tokens) */
+  .ui-btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 18px; border-radius: 8px; background: var(--st-fg); color: var(--st-bg); font-family: var(--sans); font-size: 13px; font-weight: 600; }
+  .ui-card { background: var(--st-bg); border: 1px solid var(--st-line); border-radius: 10px; padding: 14px 16px; min-width: 180px; box-shadow: 0 8px 24px oklch(0 0 0 / 0.12); }
+  .ui-row { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--st-fg); }
+  .ui-check { width: 22px; height: 22px; border-radius: 7px; background: var(--st-fg); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .ui-check svg { width: 13px; height: 13px; stroke: var(--st-bg); }
+  .ui-label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--st-dim); }
+  .ui-handle { width: 32px; height: 4px; border-radius: 99px; background: var(--st-line); margin: 0 auto 10px; }
+  .ui-pill-track { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 9px; border: 1px solid var(--st-line); width: 220px; background: color-mix(in oklch, var(--st-fg) 5%, transparent); }
+  .ui-pill-thumb { position: absolute; top: 3px; bottom: 3px; left: 50%; right: 3px; border-radius: 6px; background: var(--st-fg); }
+  .ui-pill-tab { position: relative; z-index: 1; text-align: center; font-size: 12px; font-weight: 600; padding: 6px 8px; color: var(--st-dim); }
+  .ui-pill-tab--active { color: var(--st-bg); }
+  .ui-trim-track { position: relative; width: 230px; height: 6px; border-radius: 99px; background: var(--st-line); margin: 14px 0 10px; }
+  .ui-trim-fill { position: absolute; left: 18%; right: 24%; top: 0; bottom: 0; border-radius: 99px; background: var(--st-fg); }
+  .ui-trim-thumb { position: absolute; top: 50%; left: 76%; width: 16px; height: 16px; margin-left: -8px; margin-top: -8px; border-radius: 50%; background: var(--st-bg); border: 2.5px solid var(--st-fg); box-shadow: 0 2px 8px oklch(0 0 0 / 0.25); }
+  .ui-trim-hit { position: absolute; top: 50%; left: 76%; width: 40px; height: 40px; margin-left: -20px; margin-top: -20px; border-radius: 50%; border: 1px dashed var(--st-dim); }
+  .ui-search-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 252px; padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--st-bg); border: 1px solid var(--st-fg); box-shadow: 0 0 0 2px color-mix(in oklch, var(--st-fg) 18%, transparent); font-size: 12.5px; color: var(--st-dim); }
+  .ui-drawer-list { display: grid; gap: 6px; width: 210px; }
+  .ui-drawer-item { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--st-line); font-size: 12.5px; color: var(--st-fg); background: var(--st-bg); }
+
+  /* ───────────── Combined recommendations ───────────── */
+  .rec { margin-bottom: var(--s7); }
+  .rec .tier-label { display: flex; align-items: center; gap: var(--s4); margin: 0 0 var(--s4); }
+  .rec .tier-label .mono-label { white-space: nowrap; }
+  .rec .tier-label .rule { height: 1px; background: var(--line); flex: 1; }
+  .rec .tier-label .count { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .rec.crit .mono-label { color: var(--crit); }
+  .rec.imp  .mono-label { color: var(--imp); }
+  .rec.opp  .mono-label { color: var(--opp); }
+  .rec-table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); font-size: 14px; }
+  .rec-table th, .rec-table td { text-align: left; padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); vertical-align: top; }
+  .rec-table tr:last-child td { border-bottom: none; }
+  .rec-table thead th { font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+  .rec-table td:first-child { color: var(--paper); }
+  .rec-table td:nth-child(2) { white-space: nowrap; }
+  .rec-table td { color: var(--paper-dim); }
+  .status-note { display: inline-block; margin-top: 4px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+
+  /* ───────────── Reference summary (closing) ───────────── */
+  .ref-summary { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: clamp(24px, 4vw, 40px); }
+  .ref-summary .big { font-family: var(--display); font-size: clamp(18px, 2.4vw, 22px); font-weight: 600; letter-spacing: -0.015em; color: var(--paper); margin: var(--s2) 0 0; }
+  .ref-summary .why { color: var(--paper-dim); margin: var(--s3) 0 var(--s6); max-width: 66ch; }
+  .ref-lean { display: grid; gap: var(--s3); margin: 0; padding: 0; list-style: none; }
+  .ref-lean li { display: grid; grid-template-columns: 130px 1fr; gap: var(--s4); padding: var(--s3) 0; border-top: 1px solid var(--line); color: var(--paper-dim); font-size: 14px; }
+  .ref-lean .nm { font-weight: 600; color: var(--paper); }
+
+  footer.doc { margin-top: var(--s8); padding-top: var(--s5); border-top: 1px solid var(--line); font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--faint); display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s3); }
+
+  /* ───────────── Narrow screens ───────────── */
+  @media (max-width: 600px) {
+    .lens-table { display: block; padding: var(--s2) var(--s4); }
+    .lens-table thead { display: none; }
+    .lens-table tbody, .lens-table tr, .lens-table td { display: block; }
+    .lens-table tr { padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
+    .lens-table tr:last-child { border-bottom: none; }
+    .lens-table td { padding: 0; border: none; }
+    .lens-table .lens-name { width: auto; margin-bottom: var(--s2); }
+    .lens-table .verdict { margin-bottom: var(--s2); }
+    .ref-lean li { grid-template-columns: 1fr; gap: var(--s1); }
+  }
+
+  /* ───────────── The ONLY animation in the report: the demo cards ───────────── */
+  @media (prefers-reduced-motion: no-preference) {
+    .lens-table tbody tr, .finding-row { transition: border-color 0.2s ease; }
+
+    /* 01 · reduced-motion opacity crossfade — 140ms, zero spatial travel */
+    @keyframes m1 {
+      0%   { opacity: 0; }
+      55%  { opacity: 1; }
+      100% { opacity: 1; }
+    }
+    .demo-1__mt { animation: m1 3s ease-out infinite; }
+
+    /* 02 · compositor-only PlayerSheet glide — 280ms ease-out-quint */
+    @keyframes m2 {
+      0%   { opacity: 0; transform: translateY(108%); }
+      52%  { opacity: 1; transform: translateY(0); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    .demo-2__mt { animation: m2 3s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+    /* 03 · ModalSheet / Toast enter (subtle exit mirror) — 200ms ease-out */
+    @keyframes m3 {
+      0%   { opacity: 0; transform: translateY(12px) scale(0.97); filter: blur(3px); }
+      55%  { opacity: 1; transform: translateY(0) scale(1);       filter: blur(0); }
+      100% { opacity: 1; transform: translateY(0) scale(1);       filter: blur(0); }
+    }
+    .demo-3__mt { animation: m3 3s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+
+    /* 04 · 1:1 locked trim handle glide (no coordinate jump) — 180ms ease-out */
+    @keyframes m4 {
+      0%   { transform: translateX(-34px) scale(1.12); }
+      55%  { transform: translateX(0) scale(1); }
+      100% { transform: translateX(0) scale(1); }
+    }
+    .demo-4__mt .ui-trim-thumb,
+    .demo-4__mt .ui-trim-hit { animation: m4 3s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+
+    /* 05 · GPU-composited segmented pill glide (transform only) — 220ms ease-out */
+    @keyframes m5 {
+      0%   { transform: translateX(-100%); }
+      55%  { transform: translateX(0); }
+      100% { transform: translateX(0); }
+    }
+    .demo-5__mt .ui-pill-thumb { animation: m5 3s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+    /* 06 · single clean press feedback — 140ms ease-out */
+    @keyframes m6 {
+      0%   { transform: scale(1); }
+      20%  { transform: scale(0.965); }
+      55%  { transform: scale(1); }
+      100% { transform: scale(1); }
+    }
+    .demo-6__mt .ui-btn { animation: m6 3s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+
+    /* 07 · calm settled search border (no pulse, no remount) — 220ms ease-out */
+    @keyframes m7 {
+      0%   { border-color: var(--st-line); box-shadow: 0 0 0 0 transparent; }
+      55%  { border-color: var(--st-fg);   box-shadow: 0 0 0 2px color-mix(in oklch, var(--st-fg) 18%, transparent); }
+      100% { border-color: var(--st-fg);   box-shadow: 0 0 0 2px color-mix(in oklch, var(--st-fg) 18%, transparent); }
+    }
+    .demo-7__mt .ui-search-pill { animation: m7 3s cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+
+    /* 08 · tight 20ms drawer stagger (fast settle) — 180ms ease-out */
+    @keyframes m8 {
+      0%   { opacity: 0; transform: translateX(-10px); }
+      52%  { opacity: 1; transform: translateX(0); }
+      100% { opacity: 1; transform: translateX(0); }
+    }
+    .demo-8__mt .ui-drawer-item { animation: m8 3s cubic-bezier(0.23, 1, 0.32, 1) infinite backwards; }
+    .demo-8__mt .ui-drawer-item:nth-child(2) { animation-delay: 20ms; }
+    .demo-8__mt .ui-drawer-item:nth-child(3) { animation-delay: 40ms; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .demo__loop { display: none; }
+    [class*="__mt"], [class*="__mt"] * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ═══════════ GLOBAL THEME TOGGLE ═══════════ -->
+  <div class="theme-switch" role="radiogroup" aria-label="Report theme">
+    <input class="vh" type="radio" name="theme" id="theme-dark" checked>
+    <input class="vh" type="radio" name="theme" id="theme-light">
+    <div class="theme-switch__pill">
+      <label for="theme-dark">Dark</label>
+      <label for="theme-light">Light</label>
+    </div>
+  </div>
+
+  <!-- ═══════════ HEADER ═══════════ -->
+  <header class="doc">
+    <div class="eyebrow">Motion audit · design-motion-principles</div>
+    <h1 class="title">Down-Play Mobile — finish the craft, free the main thread</h1>
+    <p class="lede">
+      A full pass over Down-Play Mobile's Android WebView motion layer — the 3D push-over shell, player sheet gestures,
+      segmented pills, synced lyrics, trim controls, modals, and toasts — weighted for production polish and mobile responsiveness.
+    </p>
+    <div class="meta-row">
+      <div><span class="mono-label k">What it is</span><span class="v">Standalone Android media downloader &amp; offline player (<code>down-play-mobile</code>)</span></div>
+      <div><span class="mono-label k">Stack</span><span class="v">Android Tauri v2 · React 18 · Tailwind CSS · Motion v12</span></div>
+      <div><span class="mono-label k">Date</span><span class="v">2026-12-22</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="num">14</div><div class="mono-label lbl">Findings</div></div>
+      <div class="stat crit"><a href="#rec-crit"><div class="num">4</div><div class="mono-label lbl">Critical</div></a></div>
+      <div class="stat imp"><a href="#rec-imp"><div class="num">4</div><div class="mono-label lbl">Important</div></a></div>
+      <div class="stat opp"><a href="#rec-opp"><div class="num">6</div><div class="mono-label lbl">Opportunities</div></a></div>
+    </div>
+  </header>
+
+  <!-- ═══════════ OVERALL ASSESSMENT ═══════════ -->
+  <section class="assessment">
+    <span class="mono-label">Overall</span>
+    <p>
+      Down-Play Mobile has genuine native ambition — a GPU-composited 3D drawer, custom ease curves, and a palette-reactive
+      lyrics stage — but its motion craft is <em>split down the middle</em>. Critical gestures still trigger layout thrash or
+      full React re-renders, portals vanish without exits, and reduced-motion preferences are bypassed across Motion and WAAPI.
+      Finish the exits, move hot gestures onto compositor transforms, and trim the decorative pulses.
+    </p>
+  </section>
+
+  <!-- ═══════════ 01 · LENS SUMMARY ═══════════ -->
+  <section>
+    <div class="sec-index">01</div>
+    <h2 class="section-title">How each practitioner reads the motion</h2>
+    <p class="section-sub">
+      Three lenses, weighted for an Android media utility used in repeated daily sessions — where production craft
+      and WebView frame stability come first, speed keeps navigation weightless, and delight is earned in rare moments.
+    </p>
+    <table class="lens-table">
+      <thead><tr><th>Lens</th><th>Verdict</th><th>One-line read</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="lens-name">Production Polish <span class="who">Jakub Krehel</span><span class="weight">Primary</span></td>
+          <td><span class="verdict v-problem">Problem</span></td>
+          <td class="lens-read">Missing <code>MotionConfig</code> reduced-motion, <em>portals without exits</em>, per-frame React drag state, and a jumping zoomed trim handle undermine otherwise careful craft.</td>
+        </tr>
+        <tr>
+          <td class="lens-name">Restraint &amp; Speed <span class="who">Emil Kowalski</span><span class="weight">Secondary</span></td>
+          <td><span class="verdict v-problem">Problem</span></td>
+          <td class="lens-read">Four hot surfaces animate layout properties (<code>height</code>, <code>left/right</code>, <code>font-size</code>, <code>width</code>), while a 1.35s form-remount glow and infinite status pulse waste budget.</td>
+        </tr>
+        <tr>
+          <td class="lens-name">Experimentation &amp; Delight <span class="who">Jhey Tompkins</span><span class="weight">Selective</span></td>
+          <td><span class="verdict v-strong">Strong</span></td>
+          <td class="lens-read">The 3D push-over drawer and album-palette lyrics wash already carry real personality; open prizes sit in empty states, lyrics focus, and first-run onboarding.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ═══════════ 02 · TIMING-BUDGET DIAGRAM ═══════════ -->
+  <section>
+    <div class="sec-index">02</div>
+    <h2 class="section-title">Where the timings land</h2>
+    <p class="section-sub">
+      Duration is a budget — especially inside Android WebView. Micro-taps and popovers belong under 200ms; large sheets
+      earn 260–320ms. Each dot plots a real Down-Play Mobile animation where it runs today, from missing transitions at 0ms
+      to sluggish repeats past 500ms.
+    </p>
+    <div class="timing-grid">
+      <svg class="timing-figure" viewBox="0 0 660 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Duration scale from 0 to 600 milliseconds showing where Down-Play Mobile's animations fall across instant, responsive, deliberate and sluggish zones">
+        <style>
+          .tf-track-stop-good { stop-color: var(--t-good); }
+          .tf-track-stop-mid  { stop-color: var(--t-mid); }
+          .tf-track-stop-slow { stop-color: var(--t-slow); }
+          .tf-track-stroke { stroke: var(--line-strong); }
+          .tf-grid { stroke: var(--line-strong); }
+          .tf-axis { fill: var(--faint); }
+          .tf-freq { fill: var(--muted); }
+          .tf-bracket { stroke: var(--faint); fill: none; }
+          .tf-zone-good { fill: var(--t-good); }
+          .tf-zone-mid  { fill: var(--t-mid); }
+          .tf-zone-slow { fill: var(--t-slow); }
+          .tf-dot-good  { fill: var(--t-good); }
+          .tf-dot-mid   { fill: var(--t-mid); }
+          .tf-dot-slow  { fill: var(--t-slow); }
+          .tf-dot-text  { fill: oklch(0.165 0.006 255); }
+          .tf-missing-ring { stroke: var(--faint); }
+          .tf-missing-text { fill: var(--muted); }
+        </style>
+        <defs>
+          <linearGradient id="track" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%"   class="tf-track-stop-good" stop-opacity="0.30"/>
+            <stop offset="50%"  class="tf-track-stop-good" stop-opacity="0.22"/>
+            <stop offset="58%"  class="tf-track-stop-mid"  stop-opacity="0.26"/>
+            <stop offset="83%"  class="tf-track-stop-mid"  stop-opacity="0.26"/>
+            <stop offset="90%"  class="tf-track-stop-slow" stop-opacity="0.36"/>
+            <stop offset="100%" class="tf-track-stop-slow" stop-opacity="0.42"/>
+          </linearGradient>
+        </defs>
+
+        <!-- track: x 40..640 maps ms 0..600 -->
+        <rect x="40" y="118" width="600" height="58" rx="10" fill="url(#track)" class="tf-track-stroke"/>
+
+        <!-- zone boundary ticks at 100 / 300 / 500 ms -->
+        <g class="tf-grid" stroke-dasharray="2 5">
+          <line x1="140" y1="112" x2="140" y2="182"/>
+          <line x1="340" y1="112" x2="340" y2="182"/>
+          <line x1="540" y1="112" x2="540" y2="182"/>
+        </g>
+
+        <!-- axis labels -->
+        <g font-family="Geist Mono, monospace" font-size="11" class="tf-axis" text-anchor="middle" font-variant-numeric="tabular-nums">
+          <text x="40"  y="204">0</text>
+          <text x="140" y="204">100</text>
+          <text x="340" y="204">300</text>
+          <text x="540" y="204">500</text>
+          <text x="636" y="204" text-anchor="end">600ms+</text>
+        </g>
+
+        <!-- zone band names -->
+        <g font-family="Geist Mono, monospace" font-size="9.5" letter-spacing="1.6">
+          <text x="90"  y="106" text-anchor="middle" class="tf-zone-good">INSTANT</text>
+          <text x="240" y="106" text-anchor="middle" class="tf-zone-good">RESPONSIVE</text>
+          <text x="440" y="106" text-anchor="middle" class="tf-zone-mid">DELIBERATE</text>
+          <text x="592" y="106" text-anchor="middle" class="tf-zone-slow">SLUGGISH</text>
+        </g>
+
+        <!-- missing transitions parked at 0 -->
+        <circle cx="40" cy="147" r="11" fill="none" class="tf-missing-ring" stroke-width="1.5" stroke-dasharray="3 3"/>
+        <text x="40" y="151" font-family="Geist Mono, monospace" font-size="11" font-weight="600" text-anchor="middle" class="tf-missing-text">1</text>
+
+        <!-- plotted animation dots -->
+        <g font-family="Geist Mono, monospace" font-size="11" font-weight="600" text-anchor="middle">
+          <!-- 2 · button press scale 140ms -->
+          <circle cx="180" cy="147" r="12" class="tf-dot-good"/><text x="180" y="151" class="tf-dot-text">2</text>
+          <!-- 3 · settings dropdown enter 180ms -->
+          <circle cx="220" cy="147" r="12" class="tf-dot-good"/><text x="220" y="151" class="tf-dot-text">3</text>
+          <!-- 4 · swipe row snap 240ms -->
+          <circle cx="280" cy="147" r="12" class="tf-dot-good"/><text x="280" y="151" class="tf-dot-text">4</text>
+          <!-- 5 · segmented pill WAAPI 290ms -->
+          <circle cx="330" cy="147" r="12" class="tf-dot-good"/><text x="330" y="151" class="tf-dot-text">5</text>
+          <!-- 6 · toast stack reflow 360ms -->
+          <circle cx="400" cy="147" r="12" class="tf-dot-mid"/><text x="400" y="151" class="tf-dot-text">6</text>
+          <!-- 7 · PushDrawer full stagger settle ~550ms -->
+          <circle cx="585" cy="147" r="12" class="tf-dot-slow"/><text x="585" y="151" class="tf-dot-text">7</text>
+          <!-- 8 · ContextSearchBar arrival pulse 1350ms (clamped at 600ms+ edge) -->
+          <circle cx="632" cy="147" r="12" class="tf-dot-slow"/><text x="632" y="151" class="tf-dot-text">8</text>
+        </g>
+
+        <!-- frequency brace on the two sluggish nav-coupled animations -->
+        <path class="tf-bracket" stroke-width="1" d="M585 218 L585 224 L632 224 L632 218 M608.5 224 L608.5 230"/>
+        <text x="594" y="244" font-family="Public Sans, sans-serif" font-size="11" text-anchor="middle" class="tf-freq">every nav / tab visit</text>
+      </svg>
+
+      <div class="timing-key">
+        <h4 class="mono-label">The animations</h4>
+        <ol class="key-list">
+          <li><span class="kn">1</span><span class="ka">Modal &amp; toast exits</span><span class="kt none">none</span></li>
+          <li><span class="kn">2</span><span class="ka">Global button press</span><span class="kt good">140ms</span></li>
+          <li><span class="kn">3</span><span class="ka">Settings popover enter</span><span class="kt good">180ms</span></li>
+          <li><span class="kn">4</span><span class="ka">Swipe row snap</span><span class="kt good">240ms</span></li>
+          <li><span class="kn">5</span><span class="ka">Segmented pill glide</span><span class="kt good">290ms</span></li>
+          <li><span class="kn">6</span><span class="ka">Toast stack reflow</span><span class="kt mid">360ms</span></li>
+          <li><span class="kn">7</span><span class="ka">PushDrawer stagger</span><span class="kt slow">550ms</span></li>
+          <li><span class="kn">8</span><span class="ka">Search arrival pulse</span><span class="kt slow">1350ms</span></li>
+        </ol>
+
+        <div class="zone-defs">
+          <div class="zone-def"><span class="dot" style="background:var(--t-good)"></span><div><span class="zt">Instant / Responsive</span> · 0–300ms — <span class="zd">where taps, pills, popovers, and swipe snaps belong.</span></div></div>
+          <div class="zone-def"><span class="dot" style="background:var(--t-mid)"></span><div><span class="zt">Deliberate</span> · 300–500ms — <span class="zd">earned by large surfaces like the player sheet or multi-toast stack expansion.</span></div></div>
+          <div class="zone-def"><span class="dot" style="background:var(--t-slow)"></span><div><span class="zt">Sluggish</span> · 500ms+ — <span class="zd">feels heavy on repeat navigation. Reserve for rare cinematic moments — or cut.</span></div></div>
+        </div>
+
+        <div class="whats-off">
+          <span class="mono-label">What's off</span>
+          <p>The two slowest effects — <code>ContextSearchBar</code>'s 1350ms arrival glow (8) and <code>PushDrawer</code>'s staggered settle (7) — fire on routine navigation. Meanwhile, modals, menus, and toasts (1) have zero exit transition, and swipe/pill durations (4, 5) sit in the right millisecond band but animate layout properties instead of transforms.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 03 · PER-LENS — JAKUB (primary) ═══════════ -->
+  <section class="lens-sec">
+    <div class="sec-index">03</div>
+    <div class="lens-sec__head">
+      <h3>Jakub Krehel — Production Polish</h3>
+      <span class="lens-sec__weight">Primary lens</span>
+    </div>
+    <p class="lens-sec__verdict"><span class="verdict v-problem">Problem</span></p>
+
+    <div class="lens-block">
+      <span class="mono-label">What's working well</span>
+      <ul class="lens-list good">
+        <li><span class="mk">✓</span><span><code>MobileShell</code> drives the 3D push-over card from a single <code>useMotionValue</code> + <code>useTransform</code> spring (<code>stiffness: 340, damping: 34</code>), keeping border-radius and shadow out of per-frame repaints. <code>src/shell/MobileShell.tsx:107-122</code></span></li>
+        <li><span class="mk">✓</span><span><code>ModalSheet</code> pairs a symmetric backdrop fade (160ms) with a subtle panel enter/exit (<code>y: 10→0</code>, <code>scale: 0.97→1</code>, 200ms <code>ease-out</code>) inside <code>AnimatePresence</code>. <code>src/shared/ui/ModalSheet.tsx:31-65</code></span></li>
+        <li><span class="mk">✓</span><span><code>SkeletonHandoff</code> uses a GPU-composited <code>clip-path: inset()</code> wipe with an explicit <code>prefers-reduced-motion</code> opacity fade fallback. <code>src/app/index.css:730-740, 783-805</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Issues to address</span>
+      <div class="findings">
+
+        <!-- FINDING 01 (Critical) -->
+        <div class="finding-row" data-sev="crit" id="finding-1">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity crit">Critical</span><span class="lens-chip">Jakub</span><span class="lens-chip">Emil</span></div>
+            <h4 class="find-title">Missing <code>&lt;MotionConfig reducedMotion="user"&gt;</code> and WAAPI / CSS reduced-motion gaps</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>The root mounts <code>&lt;LazyMotion features={domMax} strict&gt;</code> without <code>&lt;MotionConfig reducedMotion="user"&gt;</code>, so every <code>m.*</code> spring in <code>PushDrawer</code>, <code>PlayerSheet</code>, <code>BottomStack</code>, and <code>ModalSheet</code> ignores OS reduced-motion settings. In parallel, <code>index.css</code> only reduces four selectors — leaving <code>shimmer-bar</code>, <code>skeleton-box::after</code>, <code>eq-bar-*</code>, <code>marquee-track</code>, <code>animate-action-feedback</code>, and <code>search-bar-arrival-pulse</code> animating at full speed — and <code>SegmentedPills</code>'s WAAPI <code>pillEl.animate()</code> call never checks <code>prefers-reduced-motion</code>.</p>
+              <p><span class="label">Why it matters</span>Accessibility is mandatory on every motion system. Users with vestibular sensitivity who enable "Remove animations" on Android still get 3D drawer rotations, 14s marquee loops, bouncing EQ bars, and 290ms sliding pills.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Wrap the app root in <code>&lt;MotionConfig reducedMotion="user"&gt;</code>, short-circuit <code>SegmentedPills</code> WAAPI duration to <code>0</code> when <code>usePrefersReducedMotion()</code> is true, and pause decorative CSS loops while softening state changes to a calm 140ms opacity crossfade under <code>prefers-reduced-motion: reduce</code>.</p></div>
+              <p class="find-loc"><code>src/app/main.tsx:9-11</code> · <code>src/app/index.css:727-741</code> · <code>src/shared/ui/SegmentedPills.tsx:177-180</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st1" id="st1-a" checked>
+            <input class="vh" type="radio" name="st1" id="st1-l">
+            <input class="vh" type="radio" name="st1" id="st1-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">Reduced-motion opacity crossfade</span><span class="demo__timing">140ms · opacity only</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st1-a">Auto</label><label for="st1-l">Light</label><label for="st1-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-1__mt" style="width:100%;max-width:240px;">
+                <div class="ui-card" style="min-width:0;width:100%;">
+                  <div class="ui-label" style="margin-bottom:8px;">Reduced motion</div>
+                  <div class="ui-row">
+                    <span class="ui-check"><svg viewBox="0 0 24 24" fill="none" stroke-width="3.5"><path d="M5 13l4 4L19 7"/></svg></span>
+                    <span>Zero spatial travel</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 02 (Critical) -->
+        <div class="finding-row" data-sev="crit" id="finding-2">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity crit">Critical</span><span class="lens-chip">Jakub</span></div>
+            <h4 class="find-title"><code>PlayerSheet</code> drag-to-minimize triggers per-frame React re-renders and layout reads</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Dragging the player header or video stage calls <code>setDragY(dy)</code> on every <code>pointermove</code> event. Because <code>dragY</code> is React state inside a 1,383-line component — and sits in the dependency array of the <code>ResizeObserver</code> / scroll-listener <code>useEffect</code> — every touch frame re-renders the entire sheet, tears down and re-binds observers, and runs <code>onUpdate={measureStage}</code> calling <code>getBoundingClientRect()</code> mid-animation.</p>
+              <p><span class="label">Why it matters</span>On mid-range Android devices, React reconciliation plus synchronous layout reads inside a 60–120Hz touch drag drops frames immediately and causes the sheet to lag behind the user's thumb instead of tracking 1:1.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Replace <code>useState(0)</code> with a <code>useMotionValue(0)</code> bound to <code>style={{ y: sheetY }}</code> so dragging mutates the compositor layer directly with zero React renders. Sync the video slot rect via a single RAF-throttled transform offset and finish release with a velocity-aware spring (<code>stiffness: 380, damping: 36</code>).</p></div>
+              <p class="find-loc"><code>src/player/PlayerSheet.tsx:222, 344-357, 650-652, 945-951</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st2" id="st2-a" checked>
+            <input class="vh" type="radio" name="st2" id="st2-l">
+            <input class="vh" type="radio" name="st2" id="st2-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">Compositor-only sheet glide</span><span class="demo__timing">280ms · ease-out-quint</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st2-a">Auto</label><label for="st2-l">Light</label><label for="st2-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage" style="align-items:flex-end;">
+              <div class="demo-2__mt" style="width:100%;">
+                <div class="ui-card" style="min-width:0;width:100%;padding-top:10px;">
+                  <div class="ui-handle"></div>
+                  <div class="ui-label" style="margin-bottom:6px;">Now playing</div>
+                  <div class="ui-row" style="justify-content:space-between;">
+                    <span>Midnight Drive</span>
+                    <span class="ui-btn" style="padding:5px 12px;font-size:12px;">03:42</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 03 (Critical) -->
+        <div class="finding-row" data-sev="crit" id="finding-3">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity crit">Critical</span><span class="lens-chip">Jakub</span></div>
+            <h4 class="find-title">Unanimated modal, portal, and toast mounts &amp; exits</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Both the YouTube welcome dialog in <code>MobileApp.tsx</code> and <code>PlaylistImportModal</code> render conditionally through raw <code>createPortal(...)</code> without <code>AnimatePresence</code> or <code>ModalSheet</code> — popping in or vanishing with zero exit. Similarly, <code>ToastStack</code> animates stack height reflow (360ms) when multiple toasts exist, but newly added toasts snap into the viewport and dismissed toasts disappear instantly.</p>
+              <p><span class="label">Why it matters</span>Overlays that appear abruptly or <em>vanish on close</em> break spatial continuity and feel half-built — especially noticeable next to the polished spring sheet and push-over drawer.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Migrate portal dialogs onto the reusable <code>ModalSheet</code> primitive (<code>opacity: 0→1</code>, <code>y: 10→0</code>, <code>scale: 0.97→1</code>, 200ms enter / 160ms subtle exit) and wrap <code>ToastStack</code> items in <code>AnimatePresence</code> with a crisp 180ms slide-fade enter and subtler 140ms exit.</p></div>
+              <p class="find-loc"><code>src/app/MobileApp.tsx:1330-1383</code> · <code>src/features/playlist-import/ui/PlaylistImportModal.tsx:524-548</code> · <code>src/shared/ui/ToastStack.tsx:92-199</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st3" id="st3-a" checked>
+            <input class="vh" type="radio" name="st3" id="st3-l">
+            <input class="vh" type="radio" name="st3" id="st3-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">ModalSheet enter (subtle exit)</span><span class="demo__timing">200ms · ease-out</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st3-a">Auto</label><label for="st3-l">Light</label><label for="st3-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-3__mt" style="width:100%;max-width:250px;">
+                <div class="ui-card" style="min-width:0;width:100%;">
+                  <div class="ui-label" style="margin-bottom:6px;">Playlist import</div>
+                  <div class="ui-row" style="justify-content:space-between;">
+                    <span>12 matched tracks</span>
+                    <span class="ui-btn" style="padding:5px 12px;font-size:12px;">Import</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 04 (Important) -->
+        <div class="finding-row" data-sev="imp" id="finding-4">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity imp">Important</span><span class="lens-chip">Jakub</span></div>
+            <h4 class="find-title"><code>TrimRangeControl</code> 12px touch targets and zoomed drag thumb jump</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Both trim handles render as <code>w-3 h-3</code> (12px × 12px) buttons inside a 16px track — well below Android's 48dp touch minimum — with no pointer capture. Worse, when zoomed (<code>isZoomed</code>), <code>windowStart</code> and <code>windowEnd</code> recompute live from <code>startSec</code>/<code>endSec</code> on every pointer move, shifting the coordinate window underneath the active drag so the handle jumps and drifts away from the thumb.</p>
+              <p><span class="label">Why it matters</span>Precision clip trimming demands 1:1 finger tracking. A 12px handle that drifts while zoomed turns an accurate scrubber into guesswork.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Wrap each visible 16px thumb in a 44px × 44px transparent touch hit-target with <code>setPointerCapture</code>, scale the visual thumb subtly (<code>1 → 1.15</code>, 140ms <code>ease-out</code>) while dragging, and freeze <code>[windowStart, windowEnd]</code> on <code>pointerdown</code> until release.</p></div>
+              <p class="find-loc"><code>src/features/analyzer/ui/TrimRangeControl.tsx:107-187</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st4" id="st4-a" checked>
+            <input class="vh" type="radio" name="st4" id="st4-l">
+            <input class="vh" type="radio" name="st4" id="st4-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">1:1 locked trim handle glide</span><span class="demo__timing">180ms · ease-out</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st4-a">Auto</label><label for="st4-l">Light</label><label for="st4-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-4__mt" style="width:230px;">
+                <div style="display:flex;justify-content:space-between;" class="ui-label">
+                  <span>00:14.2</span><span>44px target</span><span>01:08.5</span>
+                </div>
+                <div class="ui-trim-track">
+                  <div class="ui-trim-fill"></div>
+                  <div class="ui-trim-hit"></div>
+                  <div class="ui-trim-thumb"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Opportunities</span>
+      <ul class="lens-list opp">
+        <li><span class="mk">💡</span><span><code>PlayerSettingsMenu</code> swaps between <code>main</code>, <code>subtitles</code>, <code>speed</code>, and <code>sub-options</code> instantaneously; a subtle <code>±10px</code> horizontal cross-slide (160ms <code>ease-out</code>) inside a clipped wrapper would communicate drill-down depth cleanly. <code>src/features/player/ui/PlayerSettingsMenu.tsx:164-415</code></span></li>
+        <li><span class="mk">💡</span><span>The drawer scrim overlay in <code>MobileShell</code> mounts abruptly when <code>isDrawerOpen</code> flips true; binding its opacity continuously to <code>progress</code> via <code>useTransform(progress, [0, 1], [0, 0.18])</code> lets the backdrop darken in lockstep with the drag gesture. <code>src/shell/MobileShell.tsx:266-276</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-take">
+      <span class="mono-label">Through Jakub's lens</span>
+      <p>The architectural instincts are strong, but craft lives in the finish: wire <code>MotionConfig</code> and portal exits everywhere, get <code>PlayerSheet</code> drag off React state, and freeze the zoomed trim window on pointer-down so every gesture feels rock-solid.</p>
+    </div>
+  </section>
+
+  <!-- ═══════════ 04 · PER-LENS — EMIL (secondary) ═══════════ -->
+  <section class="lens-sec">
+    <div class="sec-index">04</div>
+    <div class="lens-sec__head">
+      <h3>Emil Kowalski — Restraint &amp; Speed</h3>
+      <span class="lens-sec__weight">Secondary lens</span>
+    </div>
+    <p class="lens-sec__verdict"><span class="verdict v-problem">Problem</span></p>
+
+    <div class="lens-block">
+      <span class="mono-label">What's working well</span>
+      <ul class="lens-list good">
+        <li><span class="mk">✓</span><span>Press feedback uses a crisp <code>scale: 0.965</code> at 140ms with a strong custom <code>ease-out</code> curve, and hover-lift styles are properly scoped inside <code>@media (hover: hover) and (pointer: fine)</code> to prevent sticky mobile hovers. <code>src/app/index.css:674-702</code></span></li>
+        <li><span class="mk">✓</span><span><code>SwipeableListRow</code> combines velocity-aware snap thresholds (<code>velocity &lt; -0.35</code>) with progressive rubber-band damping (<code>0.15</code> / <code>0.2</code>) past bounds. <code>src/features/library/ui/SwipeableListRow.tsx:96-119</code></span></li>
+        <li><span class="mk">✓</span><span><code>PlayerSettingsMenu</code> dynamically computes <code>transformOrigin</code> (<code>top right</code> vs <code>bottom right</code>) from its trigger button's viewport rect so popovers expand from their logical origin. <code>src/features/player/ui/PlayerSettingsMenu.tsx:86-114</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Issues to address</span>
+      <div class="findings">
+
+        <!-- FINDING 05 (Critical) -->
+        <div class="finding-row" data-sev="crit" id="finding-5">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity crit">Critical</span><span class="lens-chip">Emil</span><span class="lens-chip">Jakub</span></div>
+            <h4 class="find-title">Layout-thrashing animations across four hot mobile components</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Four frequently-triggered components animate main-thread layout properties instead of GPU transforms: <code>BottomStack</code> animates <code>height: 0 ↔ 'auto'</code> while a <code>ResizeObserver</code> writes <code>--stack-h</code> to <code>:root</code> every frame (cascading a document-wide style recalc); <code>SegmentedPills</code> runs WAAPI keyframes on <code>left</code>, <code>right</code>, <code>top</code>, and <code>height</code> with <code>willChange: 'left, right'</code>; <code>LyricsStage</code> pairs <code>transition-all duration-300</code> with active-line <code>font-size</code> changes; and <code>SwipeableListRow</code> animates <code>tray.style.width</code> during swipes.</p>
+              <p><span class="label">Why it matters</span>Animating box geometry forces layout + paint on every frame inside Android WebView. Writing a root CSS variable during a <code>height: auto</code> transition multiplies that cost across every descendant node, causing visible scroll and swipe jank.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Switch all four to compositor-only properties: slide <code>BottomStack</code> with <code>transform: translateY()</code> and update <code>--stack-h</code> only at settled states; glide <code>SegmentedPills</code> via FLIP <code>translateX</code> + <code>scaleX</code> (220ms <code>ease-out</code>); keep lyric lines at one base <code>font-size</code> and emphasize the active line with <code>transform: scale()</code> + <code>opacity</code>; and reveal <code>SwipeableListRow</code>'s tray with <code>translateX</code> or <code>clip-path</code> at fixed width.</p></div>
+              <p class="find-loc"><code>src/shell/BottomStack.tsx:64-92</code> · <code>src/shared/ui/SegmentedPills.tsx:121-180</code> · <code>src/features/player/ui/LyricsStage.tsx:480-485</code> · <code>src/features/library/ui/SwipeableListRow.tsx:52-55</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st5" id="st5-a" checked>
+            <input class="vh" type="radio" name="st5" id="st5-l">
+            <input class="vh" type="radio" name="st5" id="st5-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">GPU transform segmented pill</span><span class="demo__timing">220ms · ease-out (FLIP)</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st5-a">Auto</label><label for="st5-l">Light</label><label for="st5-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-5__mt">
+                <div class="ui-pill-track">
+                  <div class="ui-pill-thumb"></div>
+                  <div class="ui-pill-tab">Up Next</div>
+                  <div class="ui-pill-tab ui-pill-tab--active">Lyrics</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 06 (Important) -->
+        <div class="finding-row" data-sev="imp" id="finding-6">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity imp">Important</span><span class="lens-chip">Emil</span></div>
+            <h4 class="find-title">Global <code>button</code> CSS transition collides with <code>m.button</code> and stacks double press-scale</h4>
+            <div class="find-body">
+              <p><span class="label">What</span><code>index.css</code> attaches <code>transition: scale 140ms, transform 160ms, ...</code> and <code>:active { scale: 0.965 }</code> to nearly every <code>&lt;button&gt;</code> globally. On <code>m.button</code> elements like <code>PushDrawer</code> nav items, CSS <code>transition: transform</code> fights Motion's per-frame spring transforms — and Tailwind's <code>active:scale-[0.98]</code> / <code>active:scale-95</code> (used on <code>PushDrawer</code>, <code>ContextSearchBar</code>, and <code>PlayerSheet</code> buttons) stacks multiplicatively on top of CSS <code>scale: 0.965</code>.</p>
+              <p><span class="label">Why it matters</span>Mixing CSS transitions with JS spring animation introduces frame lag and rubbery overshoot, while double-scaling shrinks buttons down to <code>~0.91</code> on tap — making taps feel spongy instead of crisp.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Exclude Motion-animated buttons (e.g. <code>button:not([data-motion])</code>) from global <code>transform</code> transitions, strip redundant <code>active:scale-*</code> Tailwind classes wherever the global rule applies, and keep one uniform tactile press at <code>scale(0.965)</code> over 140ms <code>ease-out</code>.</p></div>
+              <p class="find-loc"><code>src/app/index.css:688-702</code> · <code>src/shell/PushDrawer.tsx:126-149</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st6" id="st6-a" checked>
+            <input class="vh" type="radio" name="st6" id="st6-l">
+            <input class="vh" type="radio" name="st6" id="st6-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">Single clean press feedback</span><span class="demo__timing">140ms · ease-out</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st6-a">Auto</label><label for="st6-l">Light</label><label for="st6-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-6__mt">
+                <span class="ui-btn">Download MP4</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 07 (Important) -->
+        <div class="finding-row" data-sev="imp" id="finding-7">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity imp">Important</span><span class="lens-chip">Emil</span></div>
+            <h4 class="find-title">Continuous AI-slop <code>animate-pulse</code> on static status dot &amp; 1.35s arrival-pulse form remount</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Inside <code>PushDrawer</code>, the "Engine Ready" green dot runs Tailwind's infinite <code>animate-pulse</code> even when the engine is completely idle. Meanwhile, switching back to the Analyzer tab increments <code>arrivalPulseKey</code> and keys the entire <code>&lt;form key={`analyze-${arrivalPulseKey}`}&gt;</code>, unmounting and remounting the search <code>&lt;textarea&gt;</code> just to play a 1.35s double-flash border glow (<code>searchBorderPulse</code>) on every single visit.</p>
+              <p><span class="label">Why it matters</span>Pulsing an idle status badge is textbook AI-slop motion — motion should signal live activity, not static health. Remounting a live form node destroys focus/IME state and plays a 1350ms spotlight on an input the user already knows is there.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Render the "Engine Ready" dot as a calm static indicator (pulse only while actively updating or downloading). Remove the <code>arrivalPulseKey</code> form remount in <code>ContextSearchBar</code>; keep focus feedback to a single, calm 220ms border tint when the user taps the bar.</p></div>
+              <p class="find-loc"><code>src/shell/PushDrawer.tsx:171-177</code> · <code>src/shell/ContextSearchBar.tsx:55-59, 194-200</code> · <code>src/app/index.css:889-915</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st7" id="st7-a" checked>
+            <input class="vh" type="radio" name="st7" id="st7-l">
+            <input class="vh" type="radio" name="st7" id="st7-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">Calm settled search border</span><span class="demo__timing">220ms · ease-out (no pulse)</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st7-a">Auto</label><label for="st7-l">Light</label><label for="st7-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-7__mt">
+                <div class="ui-search-pill">
+                  <span>Paste media link…</span>
+                  <span class="ui-btn" style="padding:5px 10px;font-size:12px;">→</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FINDING 08 (Important) -->
+        <div class="finding-row" data-sev="imp" id="finding-8">
+          <div class="finding-row__prose">
+            <div class="find-tags"><span class="severity imp">Important</span><span class="lens-chip">Emil</span><span class="lens-chip">Jakub</span></div>
+            <h4 class="find-title">Slow <code>0.28s</code> drawer stagger and abrupt popover / lyrics panel swaps</h4>
+            <div class="find-body">
+              <p><span class="label">What</span>Opening <code>PushDrawer</code> delays nav items by <code>60ms + idx × 38ms</code> and holds the bottom Engine status card for <code>280ms</code> before its spring even begins (~550ms total settle). In the opposite direction, <code>PlayerSettingsMenu</code> uses a one-way CSS keyframe (<code>animate-dropdown-in</code>) that cannot interrupt and snaps shut on dismiss, and <code>LyricsStage</code>'s translation/search popovers pop in and out with zero transition.</p>
+              <p><span class="label">Why it matters</span>A navigation drawer opens dozens of times a session — waiting half a second for the last item to finish arriving feels sluggish. Popovers that enter cleanly and snap away feel unfinished.</p>
+              <div class="fix"><p><span class="label">Recommended motion</span>Tighten <code>PushDrawer</code> stagger to <code>20ms</code> per item starting at <code>0ms</code> (cap total stagger at <code>100ms</code>) so the whole drawer settles in under 240ms. Wrap <code>PlayerSettingsMenu</code> and <code>LyricsStage</code> popovers in interruptible <code>160ms</code> enter / <code>120ms</code> exit transitions from their trigger origin.</p></div>
+              <p class="find-loc"><code>src/shell/PushDrawer.tsx:104-160</code> · <code>src/features/player/ui/PlayerSettingsMenu.tsx:128-163</code> · <code>src/features/player/ui/LyricsStage.tsx:605-655</code></p>
+            </div>
+          </div>
+          <div class="demo">
+            <input class="vh" type="radio" name="st8" id="st8-a" checked>
+            <input class="vh" type="radio" name="st8" id="st8-l">
+            <input class="vh" type="radio" name="st8" id="st8-d">
+            <div class="demo__bar">
+              <div class="demo__meta"><span class="demo__title">Tight 20ms drawer stagger</span><span class="demo__timing">180ms · ease-out</span></div>
+              <div class="demo__controls">
+                <div class="seg"><label for="st8-a">Auto</label><label for="st8-l">Light</label><label for="st8-d">Dark</label></div>
+                <span class="demo__loop">↻</span>
+              </div>
+            </div>
+            <div class="demo__stage">
+              <div class="demo-8__mt">
+                <div class="ui-drawer-list">
+                  <div class="ui-drawer-item"><span>Download</span><span class="ui-label">0ms</span></div>
+                  <div class="ui-drawer-item"><span>Queue</span><span class="ui-label">20ms</span></div>
+                  <div class="ui-drawer-item"><span>Library</span><span class="ui-label">40ms</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Opportunities</span>
+      <ul class="lens-list opp">
+        <li><span class="mk">💡</span><span>Top-level tab changes in <code>MobileApp</code> (<code>analyzer</code> / <code>queue</code> / <code>library</code> / <code>settings</code> / <code>about</code>) swap abruptly; a lightweight 140ms opacity crossfade softens the cut without taxing repeat navigation. <code>src/app/MobileApp.tsx:1143-1275</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-take">
+      <span class="mono-label">Through Emil's lens</span>
+      <p>On mobile WebView, restraint is frame-rate survival. Move those four hot components off layout properties, cut the infinite status pulse and 1.35s form-remount glow, and compress the drawer stagger — Down-Play Mobile will immediately feel twice as snappy.</p>
+    </div>
+  </section>
+
+  <!-- ═══════════ 05 · PER-LENS — JHEY (selective) ═══════════ -->
+  <section class="lens-sec">
+    <div class="sec-index">05</div>
+    <div class="lens-sec__head">
+      <h3>Jhey Tompkins — Experimentation &amp; Delight</h3>
+      <span class="lens-sec__weight">Selective lens</span>
+    </div>
+    <p class="lens-sec__verdict"><span class="verdict v-strong">Strong</span></p>
+
+    <div class="lens-block">
+      <span class="mono-label">What's working well</span>
+      <ul class="lens-list good">
+        <li><span class="mk">✓</span><span>The 3D push-over card (<code>perspective(1200px) rotateY(-10deg) scale(0.86)</code>) gives the shell an unmistakable tactile signature without cluttering day-to-day workflows. <code>src/shell/MobileShell.tsx:111-116</code></span></li>
+        <li><span class="mk">✓</span><span><code>LyricsStage</code> samples a saturation-weighted palette from track artwork to paint a live radial ambient wash behind synced lyrics. <code>src/features/player/ui/LyricsStage.tsx:66-99, 558-569</code></span></li>
+        <li><span class="mk">✓</span><span><code>RubberBandEffect</code> brings native-feeling overscroll resistance to mobile lists. <code>src/app/MobileApp.tsx:1117</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Issues to address</span>
+      <p class="lens-empty">No issues found at this severity level.</p>
+    </div>
+
+    <div class="lens-block">
+      <span class="mono-label">Opportunities</span>
+      <ul class="lens-list opp">
+        <li><span class="mk">💡</span><span><em>Empty-state delight:</em> Give the empty Queue and Library views a single crafted, one-shot entrance (e.g. a subtle staggered SVG waveform settle using CSS <code>@property</code> — never an infinite loop) so an empty library feels intentional rather than bare. <code>src/features/queue/ui/QueueView.tsx</code> · <code>src/features/library/ui/LibraryView.tsx</code></span></li>
+        <li><span class="mk">💡</span><span><em>Lyrics stage choreography:</em> Once lyric lines switch off <code>font-size</code> transitions, pair GPU <code>scale()</code> with subtle depth-of-field blur on distant lines and <code>oklch</code> radial palette blending so the active lyric reads like a spotlight. <code>src/features/player/ui/LyricsStage.tsx:468-503</code></span></li>
+        <li><span class="mk">💡</span><span><em>First-run onboarding:</em> When migrating the YouTube welcome dialog onto <code>ModalSheet</code>, spend a small one-shot flourish on the first launch — a crisp icon badge enter (<code>scale 0.85→1</code>, 240ms <code>ease-out</code>) followed by a 30ms action button settle. <code>src/app/MobileApp.tsx:1330-1383</code></span></li>
+      </ul>
+    </div>
+
+    <div class="lens-take">
+      <span class="mono-label">Through Jhey's lens</span>
+      <p>The 3D push-over shell and album-palette lyrics wash already prove this app has personality. Keep utility controls fast and invisible, and channel your craft budget into the three moments users actually pause to appreciate: empty states, synced lyrics, and first-run onboarding.</p>
+    </div>
+  </section>
+
+  <!-- ═══════════ 06 · COMBINED RECOMMENDATIONS ═══════════ -->
+  <section>
+    <div class="sec-index">06</div>
+    <h2 class="section-title">In the order I'd fix them</h2>
+    <p class="section-sub">
+      Ordered by user impact on Android WebView: <em>critical</em> (accessibility gaps, per-frame drag jank, layout thrash,
+      missing exits) → <em>important</em> (transition collisions, AI-slop pulses, slow staggers, touch precision) →
+      <em>opportunity</em> (targeted polish). Phase 4 staging status is noted where groundwork already exists in the repo.
+    </p>
+
+    <div class="rec crit" id="rec-crit">
+      <div class="tier-label"><span class="mono-label">Critical · must fix</span><span class="rule"></span><span class="count">4</span></div>
+      <table class="rec-table">
+        <thead><tr><th>Issue</th><th>File</th><th>Fix &amp; Phase 4 status</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Missing <code>&lt;MotionConfig reducedMotion="user"&gt;</code> + WAAPI/CSS reduced-motion gaps</td>
+            <td><code>main.tsx:9</code><br><code>index.css:727</code><br><code>SegmentedPills.tsx:177</code></td>
+            <td>Wrap root in <code>&lt;MotionConfig reducedMotion="user"&gt;</code>, disable WAAPI pill travel when reduced, and guard all CSS loops.<br><span class="status-note">Phase 4: staged <code>src/shared/hooks/usePrefersReducedMotion.ts</code>; root &amp; CSS/WAAPI wiring next.</span></td>
+          </tr>
+          <tr>
+            <td><code>PlayerSheet</code> drag-to-minimize per-frame React re-render &amp; layout reads</td>
+            <td><code>PlayerSheet.tsx:222, 344, 945</code></td>
+            <td>Drive drag offset via <code>useMotionValue</code> directly on compositor <code>y</code>; remove <code>dragY</code> from <code>useEffect</code> deps and throttle stage sync.</td>
+          </tr>
+          <tr>
+            <td>Layout-thrashing animations across 4 hot components (<code>height</code>, <code>left/right</code>, <code>font-size</code>, <code>width</code>)</td>
+            <td><code>BottomStack.tsx:64</code><br><code>SegmentedPills.tsx:121</code><br><code>LyricsStage.tsx:480</code><br><code>SwipeableListRow.tsx:52</code></td>
+            <td>Convert all four to GPU-composited <code>transform</code> / <code>opacity</code> / <code>clip-path</code> and stop writing <code>--stack-h</code> per frame.</td>
+          </tr>
+          <tr>
+            <td>Unanimated modal, portal, and toast mounts &amp; exits</td>
+            <td><code>MobileApp.tsx:1330</code><br><code>PlaylistImportModal.tsx:524</code><br><code>ToastStack.tsx:92</code></td>
+            <td>Route dialogs through <code>ModalSheet</code> (<code>AnimatePresence</code> enter/exit) and wrap <code>ToastStack</code> items in <code>AnimatePresence</code>.<br><span class="status-note">Phase 4: built reusable <code>src/shared/ui/ModalSheet.tsx</code>; call-site &amp; toast migration next.</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="rec imp" id="rec-imp">
+      <div class="tier-label"><span class="mono-label">Important · should fix</span><span class="rule"></span><span class="count">4</span></div>
+      <table class="rec-table">
+        <thead><tr><th>Issue</th><th>File</th><th>Fix</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Global <code>button</code> CSS transition colliding with <code>m.button</code> + double press-scale</td>
+            <td><code>index.css:688</code><br><code>PushDrawer.tsx:126</code></td>
+            <td>Exclude Motion buttons from global CSS <code>transform</code> transitions and remove stacked <code>active:scale-*</code> utilities.</td>
+          </tr>
+          <tr>
+            <td>Continuous <code>animate-pulse</code> on static "Engine Ready" dot &amp; 1.35s arrival-pulse form remount</td>
+            <td><code>PushDrawer.tsx:171</code><br><code>ContextSearchBar.tsx:194</code><br><code>index.css:913</code></td>
+            <td>Make idle status dot static; delete <code>arrivalPulseKey</code> form remount and replace 1.35s double-flash with calm 220ms focus border.</td>
+          </tr>
+          <tr>
+            <td>Slow <code>0.28s</code> drawer stagger &amp; abrupt popover / lyrics panel swaps</td>
+            <td><code>PushDrawer.tsx:157</code><br><code>PlayerSettingsMenu.tsx:128</code><br><code>LyricsStage.tsx:605</code></td>
+            <td>Compress drawer stagger to 20ms steps (≤100ms total delay) and add symmetric 160ms/120ms enter-exit transitions to popovers.</td>
+          </tr>
+          <tr>
+            <td><code>TrimRangeControl</code> 12px touch targets &amp; zoomed drag thumb jump</td>
+            <td><code>TrimRangeControl.tsx:107, 165</code></td>
+            <td>Expand handle hit targets to 44px × 44px with pointer capture and freeze <code>[windowStart, windowEnd]</code> on <code>pointerdown</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="rec opp" id="rec-opp">
+      <div class="tier-label"><span class="mono-label">Opportunities · could enhance</span><span class="rule"></span><span class="count">6</span></div>
+      <table class="rec-table">
+        <thead><tr><th>Enhancement</th><th>Where</th><th>Impact</th></tr></thead>
+        <tbody>
+          <tr><td>Directional cross-slide for settings sub-menus</td><td><code>PlayerSettingsMenu.tsx:164</code></td><td>160ms <code>±10px</code> slide clarifies drill-down hierarchy</td></tr>
+          <tr><td>Continuous drawer scrim opacity tied to drag progress</td><td><code>MobileShell.tsx:266</code></td><td>Eliminates abrupt scrim pop during 3D swipe-open</td></tr>
+          <tr><td>Fast 140ms opacity crossfade on main tab switches</td><td><code>MobileApp.tsx:1143</code></td><td>Softens hard view cuts with zero speed penalty</td></tr>
+          <tr><td>Empty-state one-shot entrance choreography</td><td><code>QueueView.tsx</code> · <code>LibraryView.tsx</code></td><td>Makes empty queue/library feel crafted without looping</td></tr>
+          <tr><td>Lyrics stage GPU scale + depth-of-field focus + <code>oklch</code> wash</td><td><code>LyricsStage.tsx:468</code></td><td>Concert-grade spotlight while eliminating font-size reflow</td></tr>
+          <tr><td>First-run YouTube welcome flourish inside <code>ModalSheet</code></td><td><code>MobileApp.tsx:1330</code></td><td>Earns one memorable onboarding entrance on initial launch</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════════ 07 · LENS REFERENCE SUMMARY ═══════════ -->
+  <section style="margin-bottom: var(--s6);">
+    <div class="sec-index">07</div>
+    <h2 class="section-title">Which lens carried this audit</h2>
+    <div class="ref-summary">
+      <span class="mono-label">Referenced most</span>
+      <p class="big">Jakub Krehel — Production Polish</p>
+      <p class="why">Down-Play Mobile's motion voice is already coherent — its gaps are production-craft and WebView-engineering gaps: missing reduced-motion boundaries, portals without exits, React-driven drag frames, and a shifting zoomed trim window. Jakub's lens drove the priority order; Emil set the compositor and timing budgets; Jhey reserved delight for the three moments users pause on.</p>
+      <ul class="ref-lean">
+        <li><span class="nm">Lean Jakub</span><span>Audit every conditional portal and state swap for a matching exit, lock drag math to 1:1 pointer coordinates, and enforce <code>MotionConfig</code> globally.</span></li>
+        <li><span class="nm">Lean Emil</span><span>Ban layout-property animations across the WebView, strip ambient status pulses and form remounts, and keep all nav/popover transitions under 200ms.</span></li>
+        <li><span class="nm">Lean Jhey</span><span>Spend creative engineering selectively — on synced lyrics focus choreography, empty-state one-shots, and the first-run welcome sheet.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="doc">
+    <span>Down-Play Mobile motion audit · design-motion-principles</span>
+    <span>14 findings · 4 critical · 4 important · 6 opportunities</span>
+  </footer>
+
+</div>
+</body>
+</html>

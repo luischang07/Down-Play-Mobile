@@ -717,8 +717,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   {canPreviewYouTube && (
                     <button
                       type="button"
+                      aria-label={t.common.play}
                       onClick={() => setIsPlayingPreview(true)}
-                      className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                      className="absolute inset-0 bg-black/30 [@media(hover:hover)]:bg-black/35 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity flex items-center justify-center"
                     >
                       <div className="w-12 h-12 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
                         <Play className="w-5 h-5 ml-0.5" />
@@ -879,7 +880,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onFormatChange('video')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-all ${
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-colors ${
                       activeFormat === 'video'
                         ? 'bg-rose-500/15 border-rose-500/60 text-white'
                         : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
@@ -891,7 +892,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onFormatChange('audio')}
-                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-all ${
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-[7px] text-xs font-semibold border transition-colors ${
                       activeFormat === 'audio'
                         ? 'bg-rose-500/15 border-rose-500/60 text-white'
                         : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
@@ -913,7 +914,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                         key={q.value}
                         type="button"
                         onClick={() => onQualityChange(q.value)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                           activeQuality === q.value
                             ? 'bg-rose-500 text-white border-rose-500'
                             : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.07]'

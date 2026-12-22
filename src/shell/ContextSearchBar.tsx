@@ -33,7 +33,6 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
   const { t } = useLanguage();
   const mode = getSearchBarMode(currentTab);
   const [focused, setFocused] = useState(false);
-  const [arrivalPulseKey, setArrivalPulseKey] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const draggingRecentRef = useRef(false);
   const dragResetTimerRef = useRef<number | null>(null);
@@ -51,12 +50,6 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (currentTab === 'analyzer') {
-      setArrivalPulseKey((k) => k + 1);
-    }
-  }, [currentTab]);
 
   const isAnalyze = mode === 'analyze';
   const value = isAnalyze ? urlValue : filterQuery;
@@ -104,7 +97,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
       {/* Floating Suggestion Cards Above Bar (recent links swipe left/right to delete) */}
       {suggestions.length > 0 && (
         <div data-no-drawer-swipe="true" className="mb-2 space-y-1.5 animate-slide-up overflow-hidden">
-          <AnimatePresence initial={false}>
+          <AnimatePresence initial={false} mode="popLayout">
             {suggestions.map((s) =>
               !onDeleteRecentUrl ? (
                 <button
@@ -139,7 +132,12 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                   layout
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0, marginBottom: 0, transition: { duration: 0.18 } }}
+                  exit={{
+                    opacity: 0,
+                    y: -6,
+                    scale: 0.96,
+                    transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] },
+                  }}
                   drag="x"
                   dragSnapToOrigin
                   dragConstraints={{ left: 0, right: 0 }}
@@ -193,11 +191,8 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
 
       {/* Search / URL Pill */}
       <form
-        key={isAnalyze ? `analyze-${arrivalPulseKey}` : mode}
         onSubmit={handleSubmit}
-        className={`flex items-end gap-1.5 px-3 py-1.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl ${
-          isAnalyze && arrivalPulseKey > 0 ? 'search-bar-arrival-pulse' : ''
-        }`}
+        className="flex items-end gap-1.5 px-3 py-1.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl"
       >
         <div className="h-10 flex items-center flex-shrink-0 ml-1">
           <Search className="w-4 h-4 text-[var(--text-secondary)]" />

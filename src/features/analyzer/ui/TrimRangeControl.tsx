@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import {
   formatSecondsToTimestamp,
@@ -105,17 +105,38 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
   onChange
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragWindowRef = useRef<{
+    windowStart: number;
+    windowEnd: number;
+    windowSpan: number;
+  } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   const [zoomed, setZoomed] = useState(false);
+  const [, setDraggingHandle] = useState<'start' | 'end' | null>(null);
   const safeDuration = duration > 0 ? duration : Math.max(endSec, startSec, 1);
   const showHours = safeDuration >= 3600 || startSec >= 3600 || endSec >= 3600;
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
 
   const selectionSpan = Math.max(0.1, endSec - startSec);
   const zoomPad = Math.max(1.5, selectionSpan * 0.5);
   const canZoom = safeDuration > selectionSpan + 1;
   const isZoomed = zoomed && canZoom;
-  const windowStart = isZoomed ? Math.max(0, startSec - zoomPad) : 0;
-  const windowEnd = isZoomed ? Math.min(safeDuration, endSec + zoomPad) : safeDuration;
-  const windowSpan = Math.max(0.1, windowEnd - windowStart);
+  const computedWindowStart = isZoomed ? Math.max(0, startSec - zoomPad) : 0;
+  const computedWindowEnd = isZoomed ? Math.min(safeDuration, endSec + zoomPad) : safeDuration;
+  const computedWindowSpan = Math.max(0.1, computedWindowEnd - computedWindowStart);
+
+  const frozenWindow = dragWindowRef.current;
+  const windowStart = frozenWindow ? frozenWindow.windowStart : computedWindowStart;
+  const windowEnd = frozenWindow ? frozenWindow.windowEnd : computedWindowEnd;
+  const windowSpan = frozenWindow ? frozenWindow.windowSpan : computedWindowSpan;
 
   const startPct = clamp(((startSec - windowStart) / windowSpan) * 100, 0, 100);
   const endPct = clamp(((endSec - windowStart) / windowSpan) * 100, 0, 100);
@@ -125,39 +146,84 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
     const track = trackRef.current;
     if (!track) return;
 
+    dragCleanupRef.current?.();
+
+    const target = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      target.setPointerCapture?.(pointerId);
+    } catch {
+      // ignore synthetic events without active pointer
+    }
+
+    // Freeze the zoomed time window at pointerdown so dragging doesn't shift the scale under the finger
+    const lockedWindow = {
+      windowStart: computedWindowStart,
+      windowEnd: computedWindowEnd,
+      windowSpan: computedWindowSpan,
+    };
+    dragWindowRef.current = lockedWindow;
+    setDraggingHandle(handle);
+
+    const lockedStart = startSec;
+    const lockedEnd = endSec;
+    const lockedDuration = safeDuration;
+
     const updateFromClientX = (clientX: number) => {
       const rect = track.getBoundingClientRect();
       if (rect.width <= 0) return;
       const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
-      const sec = Number((windowStart + ratio * windowSpan).toFixed(3));
+      const sec = Number((lockedWindow.windowStart + ratio * lockedWindow.windowSpan).toFixed(3));
       if (handle === 'start') {
-        const nextStart = Math.min(sec, Math.max(0, endSec - 0.05));
-        onChange(Number(nextStart.toFixed(3)), endSec);
+        const nextStart = Math.min(sec, Math.max(0, lockedEnd - 0.05));
+        onChangeRef.current(Number(nextStart.toFixed(3)), lockedEnd);
       } else {
-        const nextEnd = Math.max(sec, Math.min(safeDuration, startSec + 0.05));
-        onChange(startSec, Number(nextEnd.toFixed(3)));
+        const nextEnd = Math.max(sec, Math.min(lockedDuration, lockedStart + 0.05));
+        onChangeRef.current(lockedStart, Number(nextEnd.toFixed(3)));
       }
     };
 
-    updateFromClientX(e.clientX);
-    const onMove = (ev: PointerEvent) => updateFromClientX(ev.clientX);
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      target.removeEventListener('lostpointercapture', onUp);
+      try {
+        if (target.hasPointerCapture?.(pointerId)) {
+          target.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      dragCleanupRef.current = null;
+      dragWindowRef.current = null;
+      setDraggingHandle(null);
     };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      updateFromClientX(ev.clientX);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    dragCleanupRef.current = cleanup;
+    updateFromClientX(e.clientX);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    target.addEventListener('lostpointercapture', onUp);
   };
 
   return (
     <div className="space-y-3 pt-1">
       {duration > 0 && (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div
             ref={trackRef}
-            className="relative h-4 flex items-center select-none touch-none"
+            className="relative h-11 flex items-center select-none touch-none"
           >
             <div className="w-full h-1.5 rounded-full bg-[var(--scrollbar-thumb)] overflow-hidden relative">
               <div
@@ -172,16 +238,20 @@ export const TrimRangeControl: React.FC<TrimRangeControlProps> = ({
               type="button"
               aria-label={startLabel}
               onPointerDown={startPointerDrag('start')}
-              className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              className="group absolute -translate-x-1/2 w-11 h-11 flex items-center justify-center cursor-ew-resize touch-none focus:outline-none"
               style={{ left: `${startPct}%` }}
-            />
+            >
+              <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-rose-500 shadow group-hover:scale-110 group-active:scale-125 group-focus-visible:ring-2 group-focus-visible:ring-rose-400 transition-transform pointer-events-none" />
+            </button>
             <button
               type="button"
               aria-label={endLabel}
               onPointerDown={startPointerDrag('end')}
-              className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-rose-500 shadow cursor-ew-resize hover:scale-110 transition-transform"
+              className="group absolute -translate-x-1/2 w-11 h-11 flex items-center justify-center cursor-ew-resize touch-none focus:outline-none"
               style={{ left: `${endPct}%` }}
-            />
+            >
+              <span className="w-3.5 h-3.5 rounded-full bg-white border-2 border-rose-500 shadow group-hover:scale-110 group-active:scale-125 group-focus-visible:ring-2 group-focus-visible:ring-rose-400 transition-transform pointer-events-none" />
+            </button>
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 tabular-nums">
             <span>{formatSecondsToTimestamp(windowStart, true)}</span>

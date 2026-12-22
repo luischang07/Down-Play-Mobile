@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -17,11 +16,14 @@ import { LyricsSearchCandidate, PlatformService } from '../../../infrastructure/
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { formatDuration } from '../../analyzer/domain/timeRange';
 import { LruMap } from '../../../shared/lib/lruMap';
+import { prefersReducedMotionNow } from '../../../shared/hooks/usePrefersReducedMotion';
+import { ModalSheet } from '../../../shared/ui/ModalSheet';
 
 const durationProbeCache = new LruMap<string, number>(200);
 const MAX_LRC_FILE_BYTES = 512 * 1024; // 512 KB
 
 interface LyricsBatchResultModalProps {
+  isOpen?: boolean;
   foundCount: number;
   notFoundItems: DownloadTask[];
   onPlayWithLyrics: (item: DownloadTask) => void;
@@ -30,6 +32,7 @@ interface LyricsBatchResultModalProps {
 }
 
 export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
+  isOpen = true,
   foundCount,
   notFoundItems,
   onPlayWithLyrics,
@@ -37,7 +40,6 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
   onClose
 }) => {
   const { t } = useLanguage();
-  const backdropMouseDownRef = useRef(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -103,6 +105,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
   }, [activeItem?.filePath, activeItem?.id]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -120,7 +123,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [notFoundItems.length, onClose]);
+  }, [isOpen, notFoundItems.length, onClose]);
 
   const runSearch = async (query: string) => {
     const q = query.trim();
@@ -179,26 +182,20 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      onTouchStart={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        backdropMouseDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (backdropMouseDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropMouseDownRef.current = false;
-      }}
+  const reducedMotion = prefersReducedMotionNow();
+
+  return (
+    <ModalSheet
+      open={isOpen}
+      onClose={onClose}
+      ariaLabel={t.library.lyricsBatchTitle}
+      zIndexClassName="z-50"
+      backdropClassName="bg-black/60 backdrop-blur-sm"
+      panelClassName="ws-panel w-full max-w-2xl max-h-[86vh] flex flex-col overflow-hidden shadow-2xl border border-[var(--border-subtle)]"
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="ws-panel w-full max-w-2xl max-h-[86vh] flex flex-col overflow-hidden shadow-2xl border border-[var(--border-subtle)]"
+        onTouchStart={(e) => e.stopPropagation()}
+        className="flex flex-col flex-1 min-h-0 max-h-[86vh]"
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
@@ -242,8 +239,7 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                   const isCenter = offset === 0;
                   const translateX = offset * 138;
                   const scale = isCenter ? 1 : absOffset === 1 ? 0.82 : 0.66;
-                  const blurPx = isCenter ? 0 : absOffset === 1 ? 2.5 : 5;
-                  const opacity = isCenter ? 1 : absOffset === 1 ? 0.68 : 0.34;
+                  const opacity = isCenter ? 1 : absOffset === 1 ? 0.6 : 0.28;
                   const zIndex = 30 - absOffset * 10;
 
                   const cardDuration =
@@ -266,11 +262,11 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                       }}
                       style={{
                         transform: `translate3d(${translateX}px, 0, 0) scale(${scale})`,
-                        filter: blurPx > 0 ? `blur(${blurPx}px)` : 'none',
                         opacity,
                         zIndex,
-                        transition:
-                          'transform 360ms cubic-bezier(0.22, 1, 0.36, 1), filter 320ms ease, opacity 320ms ease'
+                        transition: reducedMotion
+                          ? 'none'
+                          : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 280ms ease'
                       }}
                       className={`group absolute w-40 sm:w-44 h-48 sm:h-52 rounded-2xl overflow-hidden border text-left shadow-2xl focus:outline-none cursor-pointer ${
                         isCenter
@@ -278,8 +274,11 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
                           : 'border-white/15 hover:opacity-85'
                       }`}
                     >
+                      {!isCenter && (
+                        <div className="absolute inset-0 z-10 bg-black/25 pointer-events-none" />
+                      )}
                       {isCenter && (
-                        <div className="absolute inset-0 z-10 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <div className="absolute inset-0 z-10 bg-black/25 [@media(hover:hover)]:bg-black/30 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity flex items-center justify-center">
                           <div className="w-10 h-10 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
                             <Play className="w-4 h-4 ml-0.5 fill-current" />
                           </div>
@@ -467,7 +466,6 @@ export const LyricsBatchResultModal: React.FC<LyricsBatchResultModalProps> = ({
           </button>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalSheet>
   );
 };

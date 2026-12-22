@@ -1,5 +1,6 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { prefersReducedMotionNow } from '../hooks/usePrefersReducedMotion';
 
 export interface SegmentedPillOption<T extends string> {
   value: T;
@@ -25,7 +26,7 @@ interface SegmentedPillsProps<T extends string> {
 
 interface PillRect {
   left: number;
-  right: number;
+  width: number;
   top: number;
   height: number;
 }
@@ -67,10 +68,9 @@ export function SegmentedPills<T extends string>({
   }, []);
 
   const applyPillStyles = (el: HTMLSpanElement, r: PillRect) => {
-    el.style.left = `${r.left}px`;
-    el.style.right = `${r.right}px`;
-    el.style.top = `${r.top}px`;
+    el.style.width = `${r.width}px`;
     el.style.height = `${r.height}px`;
+    el.style.transform = `translate3d(${r.left}px, ${r.top}px, 0) scale(1, 1)`;
     el.style.opacity = '1';
   };
 
@@ -83,13 +83,11 @@ export function SegmentedPills<T extends string>({
     const trackWidth = Math.max(track.clientWidth, track.scrollWidth);
     lastTrackWidthRef.current = trackWidth;
     lastTrackHeightRef.current = track.clientHeight;
-    const left = btn.offsetLeft;
-    const right = Math.max(0, trackWidth - (btn.offsetLeft + btn.offsetWidth));
     const next: PillRect = {
-      left,
-      right,
+      left: btn.offsetLeft,
+      width: Math.max(1, btn.offsetWidth),
       top: btn.offsetTop,
-      height: btn.offsetHeight,
+      height: Math.max(1, btn.offsetHeight),
     };
 
     let prev = prevRectRef.current;
@@ -100,9 +98,9 @@ export function SegmentedPills<T extends string>({
       if (trackRect.width > 0 && liveRect.width > 0) {
         prev = {
           left: liveRect.left - trackRect.left,
-          right: Math.max(0, trackRect.right - liveRect.right),
+          width: Math.max(1, liveRect.width),
           top: liveRect.top - trackRect.top,
-          height: liveRect.height,
+          height: Math.max(1, liveRect.height),
         };
       }
       animRef.current.cancel();
@@ -111,76 +109,56 @@ export function SegmentedPills<T extends string>({
 
     if (pillEl) {
       applyPillStyles(pillEl, next);
+      const reducedMotion = prefersReducedMotionNow();
       if (
         animate &&
+        !reducedMotion &&
         prev &&
         typeof pillEl.animate === 'function' &&
         (Math.abs(prev.left - next.left) > 0.5 ||
-          Math.abs(prev.right - next.right) > 0.5 ||
-          Math.abs(prev.top - next.top) > 0.5)
+          Math.abs(prev.width - next.width) > 0.5 ||
+          Math.abs(prev.top - next.top) > 0.5 ||
+          Math.abs(prev.height - next.height) > 0.5)
       ) {
         const sameRow = Math.abs(prev.top - next.top) <= 4;
-        const keyframes: Keyframe[] = !sameRow
-          ? [
-              {
-                left: `${prev.left}px`,
-                right: `${prev.right}px`,
-                top: `${prev.top}px`,
-                height: `${prev.height}px`,
-              },
-              {
-                left: `${next.left}px`,
-                right: `${next.right}px`,
-                top: `${next.top}px`,
-                height: `${next.height}px`,
-              },
-            ]
-          : next.left > prev.left
-            ? [
-                {
-                  left: `${prev.left}px`,
-                  right: `${prev.right}px`,
-                  top: `${prev.top}px`,
-                  height: `${prev.height}px`,
-                },
-                {
-                  left: `${prev.left + (next.left - prev.left) * 0.16}px`,
-                  right: `${next.right}px`,
-                  top: `${next.top}px`,
-                  height: `${next.height}px`,
-                  offset: 0.42,
-                },
-                {
-                  left: `${next.left}px`,
-                  right: `${next.right}px`,
-                  top: `${next.top}px`,
-                  height: `${next.height}px`,
-                },
-              ]
-            : [
-                {
-                  left: `${prev.left}px`,
-                  right: `${prev.right}px`,
-                  top: `${prev.top}px`,
-                  height: `${prev.height}px`,
-                },
-                {
-                  left: `${next.left}px`,
-                  right: `${prev.right + (next.right - prev.right) * 0.16}px`,
-                  top: `${next.top}px`,
-                  height: `${next.height}px`,
-                  offset: 0.42,
-                },
-                {
-                  left: `${next.left}px`,
-                  right: `${next.right}px`,
-                  top: `${next.top}px`,
-                  height: `${next.height}px`,
-                },
-              ];
+        const startSx = prev.width / next.width;
+        const startSy = prev.height / next.height;
+        const fromTransform = `translate3d(${prev.left.toFixed(2)}px, ${prev.top.toFixed(2)}px, 0) scale(${startSx.toFixed(4)}, ${startSy.toFixed(4)})`;
+        const toTransform = `translate3d(${next.left.toFixed(2)}px, ${next.top.toFixed(2)}px, 0) scale(1, 1)`;
+
+        let keyframes: Keyframe[];
+        if (!sameRow) {
+          keyframes = [{ transform: fromTransform }, { transform: toTransform }];
+        } else if (next.left > prev.left) {
+          const midLeft = prev.left + (next.left - prev.left) * 0.16;
+          const midWidth = Math.max(1, next.left + next.width - midLeft);
+          const midSx = midWidth / next.width;
+          keyframes = [
+            { transform: fromTransform },
+            {
+              transform: `translate3d(${midLeft.toFixed(2)}px, ${next.top.toFixed(2)}px, 0) scale(${midSx.toFixed(4)}, 1)`,
+              offset: 0.42,
+            },
+            { transform: toTransform },
+          ];
+        } else {
+          const prevRight = prev.left + prev.width;
+          const nextRight = next.left + next.width;
+          const midRight = prevRight + (nextRight - prevRight) * 0.16;
+          const midWidth = Math.max(1, midRight - next.left);
+          const midSx = midWidth / next.width;
+          keyframes = [
+            { transform: fromTransform },
+            {
+              transform: `translate3d(${next.left.toFixed(2)}px, ${next.top.toFixed(2)}px, 0) scale(${midSx.toFixed(4)}, 1)`,
+              offset: 0.42,
+            },
+            { transform: toTransform },
+          ];
+        }
 
         const anim = pillEl.animate(keyframes, {
-          duration: sameRow ? 290 : 210,
+          duration: sameRow ? 260 : 200,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         });
         animRef.current = anim;
@@ -199,7 +177,11 @@ export function SegmentedPills<T extends string>({
     updateFade();
     const btn = btnRefs.current.get(value);
     if (btn && scrollRef.current && scrollRef.current.scrollWidth > scrollRef.current.clientWidth + 2) {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+      btn.scrollIntoView({
+        behavior: prefersReducedMotionNow() ? 'auto' : 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
     }
   }, [value, options.length, measure, updateFade]);
 
@@ -271,10 +253,11 @@ export function SegmentedPills<T extends string>({
           <span
             ref={pillRef}
             aria-hidden="true"
-            className={`segmented-glide-pill absolute rounded-[7px] pointer-events-none ${pillClassName}`.trim()}
+            className={`segmented-glide-pill absolute top-0 left-0 rounded-[7px] pointer-events-none ${pillClassName}`.trim()}
             style={{
               opacity: hasRect ? 1 : 0,
-              willChange: 'left, right',
+              transformOrigin: 'top left',
+              willChange: 'transform',
             }}
           />
 

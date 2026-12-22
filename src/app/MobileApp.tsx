@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
-import { createPortal } from 'react-dom';
+import { m } from 'motion/react';
 import { LogIn, X } from 'lucide-react';
+import { ModalSheet } from '../shared/ui/ModalSheet';
+import { usePrefersReducedMotion } from '../shared/hooks/usePrefersReducedMotion';
 import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
@@ -306,6 +308,7 @@ export const MobileApp: React.FC = () => {
   const [globalEta, setGlobalEta] = useState('--:--');
 
   const { isKeyboardOpen } = useKeyboardInset();
+  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     if (!window.matchMedia) return;
@@ -1160,6 +1163,12 @@ export const MobileApp: React.FC = () => {
         onDeleteRecentUrl={handleDeleteRecentUrl}
         miniPlayerStrip={playbackSession ? miniPlayerStrip : null}
       >
+        <m.div
+          key={currentTab}
+          initial={reducedMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: reducedMotion ? 0 : 0.14 }}
+        >
         {currentTab === 'analyzer' && (
           <AnalyzerView
             metadata={metadata}
@@ -1289,6 +1298,7 @@ export const MobileApp: React.FC = () => {
             <AboutView />
           </Suspense>
         )}
+        </m.div>
       </MobileShell>
 
       {playbackSession && (
@@ -1340,62 +1350,56 @@ export const MobileApp: React.FC = () => {
         </Suspense>
       )}
 
-      {showYoutubeWelcome &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            data-modal="true"
-            onClick={dismissYoutubeWelcome}
-            className="fixed inset-0 z-[75] flex items-center justify-center p-5 bg-black/70 backdrop-blur-sm animate-fade-in"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400">
-                    <LogIn className="w-4 h-4" />
-                  </div>
-                  <h2 className="text-base font-bold text-[var(--text-primary)] leading-tight">
-                    {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={dismissYoutubeWelcome}
-                  aria-label="Close"
-                  className="p-1.5 rounded-lg text-[var(--text-secondary)] active:bg-white/10"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+      <ModalSheet
+        open={showYoutubeWelcome}
+        onClose={dismissYoutubeWelcome}
+        ariaLabel={(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
+        zIndexClassName="z-[75]"
+        backdropClassName="p-5 backdrop-blur-sm"
+        panelClassName="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
+      >
+        <div onTouchStart={(e) => e.stopPropagation()} className="space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400">
+                <LogIn className="w-4 h-4" />
               </div>
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeBody}
-              </p>
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={dismissYoutubeWelcome}
-                  className="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] active:scale-95 transition-transform"
-                >
-                  {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeLater}
-                </button>
-                <button
-                  type="button"
-                  disabled={signingInWelcomeYt}
-                  onClick={() => void handleWelcomeYoutubeSignIn()}
-                  className="btn-action-primary px-4 py-2 text-xs font-semibold gap-1.5 disabled:opacity-50"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>{(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeSignIn}</span>
-                </button>
-              </div>
+              <h2 className="text-base font-bold text-[var(--text-primary)] leading-tight">
+                {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
+              </h2>
             </div>
-          </div>,
-          document.body
-        )}
+            <button
+              type="button"
+              onClick={dismissYoutubeWelcome}
+              aria-label="Close"
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] active:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+            {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeBody}
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={dismissYoutubeWelcome}
+              className="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] active:scale-95 transition-transform"
+            >
+              {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeLater}
+            </button>
+            <button
+              type="button"
+              disabled={signingInWelcomeYt}
+              onClick={() => void handleWelcomeYoutubeSignIn()}
+              className="btn-action-primary px-4 py-2 text-xs font-semibold gap-1.5 disabled:opacity-50"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeSignIn}</span>
+            </button>
+          </div>
+        </div>
+      </ModalSheet>
     </LanguageProvider>
   );
 };

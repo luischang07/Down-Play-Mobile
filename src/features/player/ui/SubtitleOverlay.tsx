@@ -104,16 +104,23 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
   const activePos = dragSubPos ?? (subtitleStyle.posX != null && subtitleStyle.posY != null
     ? { x: subtitleStyle.posX, y: subtitleStyle.posY }
     : null);
-  let effectiveY = activePos?.y;
+
+  let customShiftY = 0;
   if (activePos && !dragSubPos && controlsVisible) {
     const containerH = containerRef.current?.clientHeight || 0;
     const boxH = subBoxRef.current?.offsetHeight || 40;
     const clearance = isFullscreen ? 118 : 96;
-    const maxSafeY = containerH > 0
-      ? Math.max(10, ((containerH - clearance - boxH / 2) / containerH) * 100)
-      : 68;
-    effectiveY = Math.min(activePos.y, maxSafeY);
+    if (containerH > 0) {
+      const maxSafeY = Math.max(10, ((containerH - clearance - boxH / 2) / containerH) * 100);
+      if (activePos.y > maxSafeY) {
+        customShiftY = -((activePos.y - maxSafeY) / 100) * containerH;
+      }
+    } else if (activePos.y > 68) {
+      customShiftY = -70;
+    }
   }
+
+  const defaultShiftY = controlsVisible ? (isFullscreen ? -92 : -70) : 0;
 
   return (
     <div
@@ -126,30 +133,26 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = React.memo(({
       }}
       className={`absolute z-[46] max-w-[90%] text-center px-2 py-0.5 rounded-md pointer-events-auto select-none cursor-grab active:cursor-grabbing ${
         activePos
-          ? (dragSubPos ? '' : 'transition-[top] duration-200')
-          : `${
-              controlsVisible
-                ? isFullscreen
-                  ? 'bottom-[104px]'
-                  : 'bottom-[82px]'
-                : 'bottom-3'
-            } transition-[bottom] duration-200`
+          ? dragSubPos
+            ? ''
+            : 'transition-transform duration-200 ease-out'
+          : 'bottom-3 transition-transform duration-200 ease-out'
       }`}
       style={
         activePos
           ? {
               left: `${activePos.x}%`,
-              top: `${effectiveY}%`,
+              top: `${activePos.y}%`,
               width: 'max-content',
               maxWidth: '85%',
-              transform: 'translate(-50%, -50%)',
+              transform: `translate3d(-50%, calc(-50% + ${customShiftY.toFixed(1)}px), 0)`,
               backgroundColor: winBg
             }
           : {
               left: '50%',
               width: 'max-content',
               maxWidth: '85%',
-              transform: 'translateX(-50%)',
+              transform: `translate3d(-50%, ${defaultShiftY}px, 0)`,
               backgroundColor: winBg
             }
       }

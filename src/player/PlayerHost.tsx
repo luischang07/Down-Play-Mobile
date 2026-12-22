@@ -18,6 +18,7 @@ import { VideoSlotRect } from './FloatingCorner';
 import { MiniPlayerStrip } from './MiniPlayerStrip';
 import { isSafeLocalSidecarUrl, isSafeMediaImageUrl } from '../shared/lib/safeUrl';
 import { getPlaybackTime, resetPlaybackTime, setPlaybackTime } from './playbackTimeStore';
+import { prefersReducedMotionNow } from '../shared/hooks/usePrefersReducedMotion';
 
 interface PlayerHostProps {
   task: DownloadTask | null;
@@ -118,6 +119,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   }, []);
 
   const fullStageRectRef = useRef<VideoSlotRect | null>(null);
+  const stageDragOffsetYRef = useRef(0);
   const isFullscreenRef = useRef(false);
   const lastSavedPosAtRef = useRef<number>(0);
   const userPausedRef = useRef(false);
@@ -247,7 +249,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
         return;
       }
       left = rect.left;
-      top = rect.top;
+      top = rect.top + stageDragOffsetYRef.current;
       widthCss = `${rect.width}px`;
       heightCss = `${rect.height}px`;
       radius = '0px';
@@ -288,24 +290,46 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     [syncVideoElementStyle]
   );
 
+  const handleStageDragOffsetChange = useCallback((offsetY: number) => {
+    stageDragOffsetYRef.current = offsetY;
+    if (
+      viewModeRef.current !== 'full' ||
+      isFullscreenRef.current ||
+      isSystemPipRef.current ||
+      isAudioRef.current
+    ) {
+      return;
+    }
+    const vid = videoRef.current;
+    const rect = fullStageRectRef.current;
+    if (!vid || !rect) return;
+    vid.style.transform = `translate3d(${rect.left}px, ${rect.top + offsetY}px, 0)`;
+  }, []);
+
   const fsTransitionTimerRef = useRef<number | null>(null);
   const bgResumeTimerRef = useRef<number | null>(null);
 
   const handleFullscreenChange = useCallback(
     (fs: boolean) => {
+      stageDragOffsetYRef.current = 0;
       const vid = videoRef.current;
       if (vid && !isAudioRef.current) {
         if (fsTransitionTimerRef.current !== null) {
           window.clearTimeout(fsTransitionTimerRef.current);
-        }
-        vid.style.transition =
-          'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1), height 280ms cubic-bezier(0.22, 1, 0.36, 1)';
-        fsTransitionTimerRef.current = window.setTimeout(() => {
           fsTransitionTimerRef.current = null;
-          if (videoRef.current) {
-            videoRef.current.style.transition = '';
-          }
-        }, 310);
+        }
+        if (prefersReducedMotionNow()) {
+          vid.style.transition = '';
+        } else {
+          // Only transition GPU-composited transform; snap layout width/height cleanly
+          vid.style.transition = 'transform 260ms cubic-bezier(0.23, 1, 0.32, 1)';
+          fsTransitionTimerRef.current = window.setTimeout(() => {
+            fsTransitionTimerRef.current = null;
+            if (videoRef.current) {
+              videoRef.current.style.transition = '';
+            }
+          }, 280);
+        }
       }
       isFullscreenRef.current = fs;
       syncVideoElementStyle();
@@ -327,6 +351,9 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    if (viewMode !== 'full') {
+      stageDragOffsetYRef.current = 0;
+    }
     syncVideoElementStyle();
     const onResize = () => syncVideoElementStyle();
     window.addEventListener('resize', onResize);
@@ -698,6 +725,7 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
             onMinimize={onMinimize}
             onEnterPip={handleEnterPip}
             onStageRectChange={handleFullStageRect}
+            onStageDragOffsetChange={handleStageDragOffsetChange}
             onFullscreenChange={handleFullscreenChange}
             exitFullscreenRef={exitFullscreenRef}
           />

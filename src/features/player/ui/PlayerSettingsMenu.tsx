@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, m } from 'motion/react';
 import { Settings, Subtitles, Gauge, ChevronLeft, ChevronRight, Check, PictureInPicture2 } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { SidecarSubtitle } from '../../../infrastructure/platform/platform';
@@ -78,7 +79,6 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
 
   useLayoutEffect(() => {
     if (settingsView === null) {
-      setAnchorPos(null);
       return;
     }
     const updatePos = () => {
@@ -123,7 +123,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
         type="button"
         onClick={() => setSettingsView((v) => (v === null ? 'main' : null))}
         style={{ color: '#ffffff' }}
-        className={`h-9 w-9 rounded-lg flex items-center justify-center transition-all border ${
+        className={`h-9 w-9 rounded-lg flex items-center justify-center transition-[background-color,color,border-color] duration-150 border ${
           settingsView !== null
             ? 'bg-rose-500/25 text-rose-300 border-rose-500/50'
             : 'bg-black/45 hover:bg-white/15 text-white border-white/15'
@@ -134,10 +134,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
         <Settings className={`w-4 h-4 transition-transform duration-200 ${settingsView !== null ? 'rotate-45' : ''}`} />
       </button>
 
-      {settingsView !== null &&
-        anchorPos &&
-        createPortal(
-          <>
+      {createPortal(
+        <>
+          {settingsView !== null && (
             <div
               onPointerDown={(e) => {
                 e.stopPropagation();
@@ -149,19 +148,39 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
               }}
               className="fixed inset-0 z-[94]"
             />
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                position: 'fixed',
-                top: anchorPos.top !== undefined ? `${anchorPos.top}px` : undefined,
-                bottom: anchorPos.bottom !== undefined ? `${anchorPos.bottom}px` : undefined,
-                right: `${anchorPos.right}px`,
-                maxHeight: `${anchorPos.maxHeight}px`,
-                transformOrigin: anchorPos.origin,
-              }}
-              className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll bg-[#101726]/[0.96] border border-white/15 rounded-2xl shadow-2xl z-[95] text-xs text-white animate-dropdown-in"
-            >
+          )}
+          <AnimatePresence>
+            {settingsView !== null && anchorPos && (
+              <m.div
+                key="player-settings-dropdown"
+                initial={{
+                  opacity: 0,
+                  scale: 0.96,
+                  y: anchorPos.origin === 'bottom right' ? 4 : -4,
+                }}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  y: 0,
+                  transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] },
+                }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.98,
+                  transition: { duration: 0.12, ease: [0.23, 1, 0.32, 1] },
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  top: anchorPos.top !== undefined ? `${anchorPos.top}px` : undefined,
+                  bottom: anchorPos.bottom !== undefined ? `${anchorPos.bottom}px` : undefined,
+                  right: `${anchorPos.right}px`,
+                  maxHeight: `${anchorPos.maxHeight}px`,
+                  transformOrigin: anchorPos.origin,
+                }}
+                className="dark-surface w-[min(18rem,calc(100vw-24px))] mobile-scroll bg-[#101726]/[0.96] border border-white/15 rounded-2xl shadow-2xl z-[95] text-xs text-white"
+              >
           {settingsView === 'main' && (
             <div className="py-1.5">
               {!isAudio && (
@@ -410,10 +429,12 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = React.memo(
               </div>
             );
           })()}
-            </div>
-          </>,
-          document.body
-        )}
+              </m.div>
+            )}
+          </AnimatePresence>
+        </>,
+        document.body
+      )}
     </div>
   );
 });

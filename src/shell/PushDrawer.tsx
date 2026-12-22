@@ -115,7 +115,7 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
         <m.div
           initial={false}
           animate={{ opacity: isOpen ? 1 : 0, x: isOpen ? 0 : -14 }}
-          transition={{ ...ITEM_SPRING, delay: isOpen ? 0.04 : 0 }}
+          transition={{ ...ITEM_SPRING, delay: isOpen ? 0.02 : 0 }}
           className="flex items-center gap-3 mb-8 px-1"
         >
           <img
@@ -138,11 +138,12 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
             <m.button
               key={item.key}
               type="button"
+              data-motion-button="true"
               initial={false}
               animate={{ opacity: isOpen ? 1 : 0, x: isOpen ? 0 : -16 }}
               transition={{
                 ...ITEM_SPRING,
-                delay: isOpen ? 0.06 + idx * 0.038 : 0,
+                delay: isOpen ? Math.min(0.1, idx * 0.02) : 0,
               }}
               onClick={item.onClick}
               className={`w-full min-h-[48px] flex items-center justify-between px-3 py-2.5 rounded-xl text-[15px] font-medium transition-colors active:scale-[0.98] ${
@@ -169,7 +170,7 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
       <m.div
         initial={false}
         animate={{ opacity: isOpen ? 1 : 0, y: isOpen ? 0 : 10 }}
-        transition={{ ...ITEM_SPRING, delay: isOpen ? 0.28 : 0 }}
+        transition={{ ...ITEM_SPRING, delay: isOpen ? 0.1 : 0 }}
         className="ws-panel p-3.5 rounded-2xl space-y-2 border border-[var(--border-subtle)] bg-[var(--bg-card)]"
       >
         <div className="flex items-center justify-between text-xs">
@@ -184,7 +185,7 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
             }`}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+              className={`w-1.5 h-1.5 rounded-full ${
                 engineStatus && !engineStatus.ytDlpVersion && !engineStatus.ffmpegReady
                   ? 'bg-amber-400'
                   : 'bg-emerald-400'

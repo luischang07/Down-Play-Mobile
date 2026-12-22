@@ -1,5 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, m } from 'motion/react';
 import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
@@ -112,18 +113,22 @@ const LyricsFullscreenProgressBar: React.FC<{
 }> = React.memo(({ duration, onSeek }) => {
   const { currentTime, duration: storeDuration } = usePlaybackTime();
   const effectiveDuration = duration > 0 ? duration : storeDuration;
-  const progress = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
+  const progressRatio =
+    effectiveDuration > 0 ? Math.min(1, Math.max(0, currentTime / effectiveDuration)) : 0;
 
   return (
     <div
-      className="h-1.5 rounded-full bg-white/20 cursor-pointer mb-3"
+      className="h-1.5 rounded-full bg-white/20 cursor-pointer mb-3 overflow-hidden"
       onClick={(e) => {
         if (!effectiveDuration) return;
         const rect = e.currentTarget.getBoundingClientRect();
         onSeek(((e.clientX - rect.left) / rect.width) * effectiveDuration);
       }}
     >
-      <div className="h-full rounded-full bg-white" style={{ width: `${progress}%` }} />
+      <div
+        className="w-full h-full rounded-full bg-white origin-left"
+        style={{ transform: `scaleX(${progressRatio})` }}
+      />
     </div>
   );
 });
@@ -565,16 +570,11 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
 
     const { song, artist } = splitTitleArtist(track);
     const big = isAnyFs || !embedded;
-    const activeSize = isAnyFs
-      ? 'text-[clamp(1.95rem,3.2vw,3.6rem)] md:text-[clamp(1.75rem,2.6vw,3.1rem)]'
-      : big
-        ? 'text-[clamp(1.65rem,2.5vw,3.2rem)]'
-        : 'text-[clamp(1.35rem,2.2vw,2.5rem)]';
     const lineSize = isAnyFs
-      ? 'text-[clamp(1.45rem,2.35vw,2.6rem)] md:text-[clamp(1.3rem,2vw,2.25rem)]'
+      ? 'text-[clamp(1.5rem,2.45vw,2.75rem)] md:text-[clamp(1.35rem,2.1vw,2.4rem)]'
       : big
-        ? 'text-[clamp(1.25rem,1.9vw,2.4rem)]'
-        : 'text-[clamp(1.05rem,1.7vw,1.9rem)]';
+        ? 'text-[clamp(1.3rem,2vw,2.5rem)]'
+        : 'text-[clamp(1.1rem,1.75vw,2rem)]';
     const renderedLines = useMemo(
       () =>
         lyrics.lines.map((line, idx) => {
@@ -597,17 +597,17 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
                 userScrollUntilRef.current = 0;
                 lyrics.seekTo(Math.max(0, line.time - lyrics.offsetSecs));
               }}
-              className={`block w-full text-left font-bold leading-snug tracking-tight transition-all duration-300 origin-left ${
+              className={`block w-full max-w-[94%] text-left font-bold leading-snug tracking-tight transition-[transform,opacity] duration-200 ease-out origin-left ${lineSize} text-white ${
                 isActive
-                  ? `${activeSize} text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]`
-                  : `${lineSize} text-white/40 hover:text-white/75`
+                  ? 'scale-[1.06] opacity-100 drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]'
+                  : 'scale-100 opacity-40 hover:opacity-75'
               }`}
             >
               <span>{mainText}</span>
               {showDualSub && (
                 <span
-                  className={`block mt-1 font-medium leading-snug ${
-                    isActive ? 'text-[0.52em] text-white/75' : 'text-[0.58em] text-white/35'
+                  className={`block mt-1 font-medium leading-snug text-[0.55em] ${
+                    isActive ? 'text-white/75' : 'text-white/70'
                   }`}
                 >
                   {translated}
@@ -621,7 +621,6 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         lyrics.activeIndex,
         lyrics.offsetSecs,
         lyrics.seekTo,
-        activeSize,
         lineSize,
         translateMode,
         translatedLines
@@ -822,163 +821,179 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
         </div>
 
         {/* Lyrics translation popover */}
-        {translateOpen && (
-          <div
-            ref={translatePopoverRef}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            className={`lyrics-popover absolute ${embedded ? 'top-12 right-3' : 'top-11 right-3'} z-40 w-[min(19rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold">{t.player.lyricsTranslateTitle}</span>
-              {translating && (
-                <span className="lyrics-popover-muted inline-flex items-center gap-1 text-[11px]">
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  <span>{t.player.lyricsTranslating}</span>
-                </span>
+        <AnimatePresence>
+          {translateOpen && (
+            <m.div
+              key="lyrics-translate-popover"
+              ref={translatePopoverRef}
+              initial={{ opacity: 0, scale: 0.96, y: -4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, y: -2 }}
+              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              style={{ transformOrigin: 'top right' }}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              className={`lyrics-popover absolute ${embedded ? 'top-12 right-3' : 'top-11 right-3'} z-40 w-[min(19rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold">{t.player.lyricsTranslateTitle}</span>
+                {translating && (
+                  <span className="lyrics-popover-muted inline-flex items-center gap-1 text-[11px]">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>{t.player.lyricsTranslating}</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="lyrics-popover-subtle grid grid-cols-3 gap-1 p-1 rounded-xl">
+                {(
+                  [
+                    { id: 'original', label: t.player.lyricsTranslateOriginal },
+                    { id: 'dual', label: t.player.lyricsTranslateDual },
+                    { id: 'translated', label: t.player.lyricsTranslateOnly }
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSetTranslateMode(opt.id)}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                      translateMode === opt.id
+                        ? 'bg-rose-500 text-white shadow'
+                        : 'lyrics-popover-muted hover:opacity-100 opacity-80'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <ThemedDropdown
+                value={translateLang}
+                onChange={handleSetTranslateLang}
+                ariaLabel={t.player.lyricsTranslateTitle}
+                align="left"
+                className="w-full"
+                buttonClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
+                menuClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
+                options={LANGUAGE_OPTIONS.map((opt) => ({
+                  value: opt.id,
+                  label: `${opt.label} (${opt.badge})`
+                }))}
+              />
+
+              {translateError && (
+                <p className="text-[11px] text-rose-500 font-medium">{translateError}</p>
               )}
-            </div>
-
-            <div className="lyrics-popover-subtle grid grid-cols-3 gap-1 p-1 rounded-xl">
-              {(
-                [
-                  { id: 'original', label: t.player.lyricsTranslateOriginal },
-                  { id: 'dual', label: t.player.lyricsTranslateDual },
-                  { id: 'translated', label: t.player.lyricsTranslateOnly }
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSetTranslateMode(opt.id)}
-                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
-                    translateMode === opt.id
-                      ? 'bg-rose-500 text-white shadow'
-                      : 'lyrics-popover-muted hover:opacity-100 opacity-80'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <ThemedDropdown
-              value={translateLang}
-              onChange={handleSetTranslateLang}
-              ariaLabel={t.player.lyricsTranslateTitle}
-              align="left"
-              className="w-full"
-              buttonClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
-              menuClassName="!bg-[var(--bg-card)] !border-[var(--border-subtle)] !text-[var(--text-primary)]"
-              options={LANGUAGE_OPTIONS.map((opt) => ({
-                value: opt.id,
-                label: `${opt.label} (${opt.badge})`
-              }))}
-            />
-
-            {translateError && (
-              <p className="text-[11px] text-rose-500 font-medium">{translateError}</p>
-            )}
-          </div>
-        )}
+            </m.div>
+          )}
+        </AnimatePresence>
 
         {/* Manual LRCLIB search popover */}
-        {searchOpen && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            className={`lyrics-popover absolute ${embedded ? 'top-12 right-3' : 'top-11 right-3'} z-40 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
-          >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleRunManualSearch();
-              }}
-              className="flex items-center gap-1.5"
+        <AnimatePresence>
+          {searchOpen && (
+            <m.div
+              key="lyrics-search-popover"
+              initial={{ opacity: 0, scale: 0.96, y: -4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.98, y: -2 }}
+              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              style={{ transformOrigin: 'top right' }}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              className={`lyrics-popover absolute ${embedded ? 'top-12 right-3' : 'top-11 right-3'} z-40 w-[min(24rem,calc(100%-1.5rem))] rounded-2xl shadow-2xl p-3 space-y-2.5`}
             >
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setSearchOpen(false);
-                  }
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleRunManualSearch();
                 }}
-                placeholder={t.player.lyricsSearchPlaceholder}
-                autoFocus
-                className="lyrics-popover-subtle flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs placeholder:opacity-60 focus:outline-none focus:border-rose-400"
-              />
-              <button
-                type="submit"
-                disabled={searching || !searchQuery.trim()}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
+                className="flex items-center gap-1.5"
               >
-                {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t.player.lyricsSearchBtn}
-              </button>
-              <input
-                ref={lrcFileInputRef}
-                type="file"
-                accept={isAndroid ? undefined : '.lrc,.txt'}
-                onChange={(e) => void handleImportLrcFile(e)}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={importingLrc}
-                onClick={() => lrcFileInputRef.current?.click()}
-                title={t.player.lyricsImportLrcBtn}
-                className="lyrics-popover-subtle px-2 py-1.5 rounded-lg disabled:opacity-40 text-xs font-medium flex items-center gap-1 flex-shrink-0 transition-colors"
-              >
-                {importingLrc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                <span>.lrc</span>
-              </button>
-            </form>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setSearchOpen(false);
+                    }
+                  }}
+                  placeholder={t.player.lyricsSearchPlaceholder}
+                  autoFocus
+                  className="lyrics-popover-subtle flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs placeholder:opacity-60 focus:outline-none focus:border-rose-400"
+                />
+                <button
+                  type="submit"
+                  disabled={searching || !searchQuery.trim()}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-xs font-semibold transition-colors flex-shrink-0"
+                >
+                  {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : t.player.lyricsSearchBtn}
+                </button>
+                <input
+                  ref={lrcFileInputRef}
+                  type="file"
+                  accept={isAndroid ? undefined : '.lrc,.txt'}
+                  onChange={(e) => void handleImportLrcFile(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={importingLrc}
+                  onClick={() => lrcFileInputRef.current?.click()}
+                  title={t.player.lyricsImportLrcBtn}
+                  className="lyrics-popover-subtle px-2 py-1.5 rounded-lg disabled:opacity-40 text-xs font-medium flex items-center gap-1 flex-shrink-0 transition-colors"
+                >
+                  {importingLrc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  <span>.lrc</span>
+                </button>
+              </form>
 
-            {searchError && (
-              <p className="text-[11px] text-rose-500 font-medium px-1">{searchError}</p>
-            )}
-
-            <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
-              {searching && !searchResults?.length ? (
-                <div className="lyrics-popover-muted py-5 flex items-center justify-center text-xs gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{t.player.lyricsLoading}</span>
-                </div>
-              ) : searchResults && searchResults.length === 0 ? (
-                <p className="lyrics-popover-muted py-4 text-center text-xs">{t.player.lyricsSearchEmpty}</p>
-              ) : (
-                (searchResults || []).map((cand) => (
-                  <div
-                    key={cand.id}
-                    className="lyrics-popover-subtle p-2 rounded-xl flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold truncate">
-                        {cand.trackName}
-                        {cand.artistName ? ` — ${cand.artistName}` : ''}
-                      </p>
-                      <p className="lyrics-popover-muted text-[11px] truncate">
-                        {cand.duration ? `${formatDuration(cand.duration)} · ` : ''}
-                        {cand.preview}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={applyingCandidateId !== null}
-                      onClick={() => void handleApplyCandidate(cand)}
-                      className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-[11px] font-semibold flex-shrink-0 transition-colors"
-                    >
-                      {applyingCandidateId === cand.id ? <Loader2 className="w-3 h-3 animate-spin" /> : t.player.lyricsApplyBtn}
-                    </button>
-                  </div>
-                ))
+              {searchError && (
+                <p className="text-[11px] text-rose-500 font-medium px-1">{searchError}</p>
               )}
-            </div>
-          </div>
-        )}
+
+              <div className="max-h-56 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
+                {searching && !searchResults?.length ? (
+                  <div className="lyrics-popover-muted py-5 flex items-center justify-center text-xs gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{t.player.lyricsLoading}</span>
+                  </div>
+                ) : searchResults && searchResults.length === 0 ? (
+                  <p className="lyrics-popover-muted py-4 text-center text-xs">{t.player.lyricsSearchEmpty}</p>
+                ) : (
+                  (searchResults || []).map((cand) => (
+                    <div
+                      key={cand.id}
+                      className="lyrics-popover-subtle p-2 rounded-xl flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold truncate">
+                          {cand.trackName}
+                          {cand.artistName ? ` — ${cand.artistName}` : ''}
+                        </p>
+                        <p className="lyrics-popover-muted text-[11px] truncate">
+                          {cand.duration ? `${formatDuration(cand.duration)} · ` : ''}
+                          {cand.preview}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={applyingCandidateId !== null}
+                        onClick={() => void handleApplyCandidate(cand)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white disabled:opacity-40 text-[11px] font-semibold flex-shrink-0 transition-colors"
+                      >
+                        {applyingCandidateId === cand.id ? <Loader2 className="w-3 h-3 animate-spin" /> : t.player.lyricsApplyBtn}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </m.div>
+          )}
+        </AnimatePresence>
 
         <div
           className={`relative z-10 flex-1 w-full flex justify-center overflow-hidden px-[8%] sm:px-[10%] ${

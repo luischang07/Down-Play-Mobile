@@ -11,7 +11,8 @@ import {
   Download,
   RotateCw,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Info
 } from 'lucide-react';
 import { AppUpdateHandle, PlatformService } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
@@ -25,7 +26,20 @@ export const AboutView: React.FC = () => {
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateHandle | null>(null);
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [activeTechTooltip, setActiveTechTooltip] = useState<string | null>(null);
   const activeUpdateRef = useRef<AppUpdateHandle | null>(null);
+  const techListRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!activeTechTooltip) return;
+    const onOutside = (e: PointerEvent) => {
+      if (techListRef.current && !techListRef.current.contains(e.target as Node)) {
+        setActiveTechTooltip(null);
+      }
+    };
+    window.addEventListener('pointerdown', onOutside);
+    return () => window.removeEventListener('pointerdown', onOutside);
+  }, [activeTechTooltip]);
 
   useEffect(() => {
     return () => {
@@ -198,18 +212,28 @@ export const AboutView: React.FC = () => {
           <Code2 className="w-4 h-4 text-violet-400" />
           <span>{t.about.technologies}</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div ref={techListRef} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {technologies.map((tech) => {
             const Icon = tech.icon;
+            const isTooltipOpen = activeTechTooltip === tech.name;
             return (
-              <div key={tech.name} className="relative group">
-                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-64 px-3 py-2 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] shadow-xl text-xs text-[var(--text-primary)] leading-relaxed opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150 z-30">
+              <div key={tech.name} className="relative group flex items-stretch gap-1">
+                <div
+                  role="tooltip"
+                  id={`tech-tooltip-${tech.name}`}
+                  className={`pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-2 w-64 max-w-[calc(100vw-2rem)] px-3 py-2 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--border-subtle)] shadow-xl text-xs text-[var(--text-primary)] leading-relaxed transition-[transform,opacity] duration-150 z-30 ${
+                    isTooltipOpen
+                      ? 'opacity-100 translate-y-0'
+                      : 'opacity-0 translate-y-1 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0'
+                  }`}
+                >
                   {tech.description}
                 </div>
                 <button
                   type="button"
+                  aria-describedby={`tech-tooltip-${tech.name}`}
                   onClick={() => PlatformService.openExternalUrl(tech.url)}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
+                  className="flex-1 min-w-0 flex items-center justify-between gap-2 px-3 py-2.5 rounded-[7px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.05] text-left transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon className={`w-4 h-4 flex-shrink-0 ${tech.color}`} />
@@ -219,6 +243,19 @@ export const AboutView: React.FC = () => {
                     </div>
                   </div>
                   <ExternalLink className="w-3 h-3 text-slate-500 flex-shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={tech.name}
+                  aria-expanded={isTooltipOpen}
+                  onClick={() => setActiveTechTooltip((prev) => (prev === tech.name ? null : tech.name))}
+                  className={`px-2 rounded-[7px] border transition-colors flex-shrink-0 flex items-center justify-center [@media(hover:hover)]:hidden ${
+                    isTooltipOpen
+                      ? 'bg-violet-500/20 border-violet-500/40 text-violet-300'
+                      : 'bg-white/[0.03] border-white/[0.05] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Info className="w-3.5 h-3.5" />
                 </button>
               </div>
             );

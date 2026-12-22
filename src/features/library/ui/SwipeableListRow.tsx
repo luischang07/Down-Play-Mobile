@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { prefersReducedMotionNow } from '../../../shared/hooks/usePrefersReducedMotion';
 
 interface SwipeableListRowProps {
   id: string;
@@ -14,7 +15,7 @@ interface SwipeableListRowProps {
 
 /**
  * Mobile list row with swipe-left action reveal.
- * Slides the foreground card left while expanding standalone colored action tiles beside it.
+ * Slides the foreground card left while revealing a fixed-width action tray via GPU-composited transforms.
  */
 export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
   id,
@@ -29,6 +30,7 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLDivElement | null>(null);
+  const willChangeTimerRef = useRef<number | null>(null);
   const swipeRef = useRef<{
     startX: number;
     startY: number;
@@ -39,29 +41,68 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
   } | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
 
-  const applyTransform = (x: number, animate: boolean) => {
-    const el = cardRef.current;
-    const tray = trayRef.current;
-    const ease = '240ms cubic-bezier(0.22, 1, 0.36, 1)';
-    if (el) {
-      el.style.transition = animate ? `transform ${ease}` : 'none';
-      el.style.transform = x === 0 ? 'translate3d(0, 0, 0)' : `translate3d(${x}px, 0, 0)`;
+  const clearWillChangeTimer = useCallback(() => {
+    if (willChangeTimerRef.current !== null) {
+      window.clearTimeout(willChangeTimerRef.current);
+      willChangeTimerRef.current = null;
     }
-    if (tray) {
-      const revealW = Math.max(0, Math.min(actionWidth + 24, -x));
-      const opacity = Math.min(1, Math.max(0, -x / 24));
-      tray.style.transition = animate ? `width ${ease}, opacity 160ms ease` : 'none';
-      tray.style.width = `${revealW}px`;
-      tray.style.opacity = String(opacity);
-    }
-  };
+  }, []);
+
+  const applyTransform = useCallback(
+    (x: number, animate: boolean, isSwiping = false) => {
+      clearWillChangeTimer();
+      const el = cardRef.current;
+      const tray = trayRef.current;
+      const shouldAnimate = animate && !prefersReducedMotionNow();
+      const ease = '240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      const active = isSwiping || x !== 0;
+
+      if (el) {
+        if (active || shouldAnimate) {
+          el.style.willChange = 'transform';
+        } else {
+          el.style.willChange = 'auto';
+        }
+        el.style.transition = shouldAnimate ? `transform ${ease}` : 'none';
+        el.style.transform = x === 0 ? 'translate3d(0, 0, 0)' : `translate3d(${x}px, 0, 0)`;
+      }
+      if (tray) {
+        const tx = Math.max(0, Math.min(actionWidth, actionWidth + x));
+        const opacity = Math.min(1, Math.max(0, -x / 24));
+        if (active || shouldAnimate) {
+          tray.style.willChange = 'transform, opacity';
+        } else {
+          tray.style.willChange = 'auto';
+        }
+        tray.style.transition = shouldAnimate
+          ? `transform ${ease}, opacity 160ms ease`
+          : 'none';
+        tray.style.transform = `translate3d(${tx}px, 0, 0)`;
+        tray.style.opacity = String(opacity);
+      }
+
+      if (!active && shouldAnimate) {
+        willChangeTimerRef.current = window.setTimeout(() => {
+          willChangeTimerRef.current = null;
+          if (swipeRef.current?.axis === 'h') return;
+          if (cardRef.current) cardRef.current.style.willChange = 'auto';
+          if (trayRef.current) trayRef.current.style.willChange = 'auto';
+        }, 260);
+      }
+    },
+    [actionWidth, clearWillChangeTimer]
+  );
+
+  useEffect(() => {
+    return () => clearWillChangeTimer();
+  }, [clearWillChangeTimer]);
 
   useEffect(() => {
     if (disabled && isOpen) {
       onOpenChange(null);
     }
-    applyTransform(disabled || !isOpen ? 0 : -actionWidth, true);
-  }, [isOpen, disabled, actionWidth, onOpenChange]);
+    applyTransform(disabled || !isOpen ? 0 : -actionWidth, true, false);
+  }, [isOpen, disabled, actionWidth, onOpenChange, applyTransform]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (disabled || e.touches.length !== 1) return;
@@ -104,7 +145,7 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
       clamped = -actionWidth + (raw + actionWidth) * 0.2;
     }
     st.currentOffset = clamped;
-    applyTransform(clamped, false);
+    applyTransform(clamped, false, true);
   };
 
   const handleTouchEnd = () => {
@@ -117,9 +158,20 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
     const velocity = (st.currentOffset - st.baseOffset) / dt; // px per ms
     const shouldOpen = st.currentOffset < -actionWidth * 0.4 || velocity < -0.35;
 
-    applyTransform(shouldOpen ? -actionWidth : 0, true);
+    applyTransform(shouldOpen ? -actionWidth : 0, true, false);
     if (shouldOpen !== isOpen) {
       onOpenChange(shouldOpen ? id : null);
+    }
+  };
+
+  const handleTouchCancel = () => {
+    const st = swipeRef.current;
+    swipeRef.current = null;
+    if (!st || st.axis !== 'h') return;
+
+    applyTransform(0, true, false);
+    if (isOpen) {
+      onOpenChange(null);
     }
   };
 
@@ -138,7 +190,7 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
 
   return (
     <div className={`relative overflow-hidden rounded-[20px] ${className}`.trim()}>
-      {/* Standalone colored swipe-left action tiles (no outer box) */}
+      {/* Fixed-width action tiles revealed purely via compositor transform + opacity */}
       <div
         ref={trayRef}
         aria-hidden={!isOpen}
@@ -146,7 +198,12 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
         className={`absolute inset-y-0 right-0 flex items-stretch justify-end gap-2 pl-2 overflow-hidden ${
           isOpen ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
-        style={{ width: 0, opacity: 0 }}
+        style={{
+          width: `${actionWidth}px`,
+          transform: `translate3d(${actionWidth}px, 0, 0)`,
+          opacity: 0,
+          willChange: 'auto',
+        }}
       >
         {actions}
       </div>
@@ -157,9 +214,9 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
         onClickCapture={handleCardClickCapture}
-        style={{ willChange: 'transform', touchAction: 'pan-y' }}
+        style={{ willChange: 'auto', touchAction: 'pan-y' }}
         className="relative z-10"
       >
         {children}

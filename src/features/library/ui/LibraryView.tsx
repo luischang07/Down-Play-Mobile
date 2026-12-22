@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import {
   LayoutGrid,
   List,
@@ -59,6 +58,8 @@ import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import { SkeletonHandoff } from '../../../shared/ui/SkeletonHandoff';
 import { SwipeableListRow } from './SwipeableListRow';
 import { isForbiddenObjectKey } from '../../../shared/lib/safeUrl';
+import { prefersReducedMotionNow } from '../../../shared/hooks/usePrefersReducedMotion';
+import { ModalSheet } from '../../../shared/ui/ModalSheet';
 
 const LIBRARY_GROUP_KEY = STORAGE_KEYS.libraryGrouping;
 const LIBRARY_VIEW_MODE_KEY = 'downplay_library_view_mode_v1';
@@ -698,11 +699,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useLayoutEffect(() => {
     if (!shouldFlipGridRef.current || prevGridRectsRef.current.size === 0) return;
     shouldFlipGridRef.current = false;
-    if (
-      viewMode !== 'grid' ||
-      (typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-    ) {
+    if (viewMode !== 'grid' || prefersReducedMotionNow()) {
       prevGridRectsRef.current.clear();
       return;
     }
@@ -790,10 +787,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const deletedKey = normalizeMediaPathKey(fp);
     try {
       await PlatformService.deleteMediaFile(fp);
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduced) {
+      if (!prefersReducedMotionNow()) {
         setCollapsingKeys((prev) => new Set(prev).add(deletedKey));
         await new Promise((resolve) => window.setTimeout(resolve, 240));
       }
@@ -832,10 +826,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setDeleteError(null);
     try {
       await PlatformService.deleteMediaFolder(folderPath);
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduced) {
+      if (!prefersReducedMotionNow()) {
         setCollapsingKeys((prev) => new Set(prev).add(group.key));
         await new Promise((resolve) => window.setTimeout(resolve, 240));
       }
@@ -899,10 +890,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
 
       if (deletedKeys.size > 0) {
-        const reduced =
-          typeof window !== 'undefined' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!reduced) {
+        if (!prefersReducedMotionNow()) {
           setCollapsingKeys((prev) => {
             const next = new Set(prev);
             deletedKeys.forEach((k) => next.add(k));
@@ -1021,10 +1009,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
 
       if (deletedGroupKeys.size > 0) {
-        const reduced =
-          typeof window !== 'undefined' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!reduced) {
+        if (!prefersReducedMotionNow()) {
           setCollapsingKeys((prev) => {
             const next = new Set(prev);
             deletedGroupKeys.forEach((k) => next.add(k));
@@ -1070,10 +1055,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
     setIsBulkDeleting(true);
     try {
-      const reduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reduced) {
+      if (!prefersReducedMotionNow()) {
         setCollapsingKeys((prev) => {
           const next = new Set(prev);
           targets.forEach((id) => next.add(id));
@@ -1294,18 +1276,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   useEffect(() => {
     if (!openPopoverItemKey) return;
-    const onDocClick = () => setOpenPopoverItemKey(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setOpenPopoverItemKey(null);
       }
     };
-    window.addEventListener('click', onDocClick);
+    const onCloseModal = (e: Event) => {
+      e.preventDefault();
+      setOpenPopoverItemKey(null);
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('downplay:close-modal', onCloseModal);
     return () => {
-      window.removeEventListener('click', onDocClick);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('downplay:close-modal', onCloseModal);
     };
   }, [openPopoverItemKey]);
 
@@ -1373,6 +1358,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
+  const activePopoverItem = useMemo(
+    () => (openPopoverItemKey ? itemsByPathKey.get(openPopoverItemKey) ?? null : null),
+    [openPopoverItemKey, itemsByPathKey]
+  );
+  const lastPopoverItemRef = useRef<DownloadTask | null>(null);
+  if (activePopoverItem) {
+    lastPopoverItemRef.current = activePopoverItem;
+  }
+  const displayPopoverItem = activePopoverItem ?? lastPopoverItemRef.current;
+
+  const lastOrderEditorTargetRef = useRef(orderEditorTarget);
+  if (orderEditorTarget) {
+    lastOrderEditorTargetRef.current = orderEditorTarget;
+  }
+  const displayOrderEditorTarget = orderEditorTarget ?? lastOrderEditorTargetRef.current;
+
   const renderAddToPlaylistPopover = (
     item: DownloadTask,
     variant: 'icon' | 'swipe-tile' = 'icon'
@@ -1413,82 +1414,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <ListPlus className="w-3.5 h-3.5" />
           )}
         </button>
-
-        {isOpen &&
-          createPortal(
-            <div
-              role="dialog"
-              aria-modal="true"
-              data-modal="true"
-              onTouchStart={(e) => e.stopPropagation()}
-              onClick={() => setOpenPopoverItemKey(null)}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-xs rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-3.5 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                    {t.library.customAddTo}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOpenPopoverItemKey(null)}
-                    aria-label={t.common.close}
-                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08]"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {customPlaylists.length > 0 && (
-                  <div className="max-h-48 overflow-y-auto space-y-1">
-                    {customPlaylists.map((pl) => {
-                      const checked = pl.filePaths.some((fp) => normalizeMediaPathKey(fp) === itemKey);
-                      return (
-                        <label
-                          key={pl.id}
-                          className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer text-xs"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => handleToggleTrackInPlaylist(pl.id, item.filePath!, checked)}
-                            className="w-4 h-4 accent-rose-500 flex-shrink-0"
-                          />
-                          <span className="truncate flex-1">{pl.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="flex items-center gap-1.5 pt-1.5 border-t border-white/[0.08]">
-                  <input
-                    type="text"
-                    value={popoverNewName}
-                    onChange={(e) => setPopoverNewName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleCreatePlaylistSubmit(item.filePath);
-                      }
-                    }}
-                    placeholder={t.library.customNewPlaceholder}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleCreatePlaylistSubmit(item.filePath)}
-                    disabled={!popoverNewName.trim()}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )}
       </div>
     );
   };
@@ -1743,8 +1668,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 )}
                 {!isSelectMode && (
-                  <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="w-11 h-11 rounded-full bg-rose-500 text-white flex items-center justify-center shadow-lg">
+                  <div className="absolute inset-0 bg-black/20 [@media(hover:hover)]:bg-black/35 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-full bg-rose-500/90 [@media(hover:hover)]:bg-rose-500 text-white flex items-center justify-center shadow-lg">
                       <Play className="w-5 h-5 ml-0.5" />
                     </div>
                   </div>
@@ -1924,21 +1849,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       : { contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }),
                     ...(isCollapsing
                       ? {
-                          maxHeight: '0px',
+                          transform: 'translate3d(-16px, 0, 0) scale(0.96)',
                           opacity: 0,
-                          paddingTop: 0,
-                          paddingBottom: 0,
-                          marginTop: 0,
-                          marginBottom: 0,
-                          borderWidth: 0,
-                          overflow: 'hidden',
                           pointerEvents: 'none' as const,
                           transition:
-                            'max-height 240ms var(--ease-out), opacity 180ms var(--ease-out), padding 240ms var(--ease-out), margin 240ms var(--ease-out)'
+                            'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
                         }
-                      : {
-                          maxHeight: '120px'
-                        })
+                      : {})
                   }}
                   className={`ws-panel p-3 flex items-center justify-between gap-3 relative ${
                     isSelectMode && fileKey ? 'cursor-pointer' : ''
@@ -2067,7 +1984,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Barra superior (compacta en 2 líneas) */}
       <div
-        className={`ws-panel p-2.5 flex flex-col gap-2 sticky top-0 z-20 transition-all duration-300 ease-out will-change-transform ${
+        className={`ws-panel p-2.5 flex flex-col gap-2 sticky top-0 z-20 transition-[transform,opacity,background-color] duration-300 ease-out will-change-transform ${
           hideTopBar
             ? '-translate-y-[120%] opacity-0 pointer-events-none'
             : `translate-y-0 opacity-100 ${isScrolled ? 'shadow-xl' : ''}`
@@ -2877,7 +2794,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <span>{t.library.itemsCount(group.items.length)}</span>
                     </div>
                     {!isSelectMode && (
-                      <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-3">
+                      <div className="absolute inset-0 bg-black/35 opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity flex items-center justify-center p-3">
                         <div className="max-w-full px-3 py-1.5 rounded-full bg-black/75 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5">
                           <FolderOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
                           <span className="truncate">{group.label}</span>
@@ -2991,22 +2908,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   style={{
                     ...(isCollapsing
                       ? {
-                          maxHeight: '0px',
+                          transform: 'translate3d(-16px, 0, 0) scale(0.96)',
                           opacity: 0,
-                          paddingTop: 0,
-                          paddingBottom: 0,
-                          marginTop: 0,
-                          marginBottom: 0,
-                          borderWidth: 0,
-                          overflow: 'hidden',
                           pointerEvents: 'none' as const,
                           transition:
-                            'max-height 240ms var(--ease-out), opacity 180ms var(--ease-out), padding 240ms var(--ease-out), margin 240ms var(--ease-out)'
+                            'transform 220ms var(--ease-out), opacity 180ms var(--ease-out)'
                         }
                       : {
                           contentVisibility: 'auto',
-                          containIntrinsicSize: 'auto 72px',
-                          maxHeight: '120px'
+                          containIntrinsicSize: 'auto 72px'
                         })
                   }}
                   className={`ws-panel p-3 flex items-center justify-between gap-3 ${
@@ -3120,8 +3030,83 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </>
       )}
 
-      {lyricsBatchResult && lyricsBatchModalOpen && (
+      <ModalSheet
+        open={Boolean(activePopoverItem)}
+        onClose={() => setOpenPopoverItemKey(null)}
+        ariaLabel={t.library.customAddTo}
+        zIndexClassName="z-50"
+        backdropClassName="bg-black/60 backdrop-blur-sm"
+        panelClassName="w-full max-w-xs rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl p-3.5 space-y-2.5"
+      >
+        {displayPopoverItem?.filePath && (() => {
+          const itemKey = normalizeMediaPathKey(displayPopoverItem.filePath);
+          return (
+            <div onTouchStart={(e) => e.stopPropagation()} className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                  {t.library.customAddTo}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenPopoverItemKey(null)}
+                  aria-label={t.common.close}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {customPlaylists.length > 0 && (
+                <div className="max-h-48 overflow-y-auto space-y-1">
+                  {customPlaylists.map((pl) => {
+                    const checked = pl.filePaths.some((fp) => normalizeMediaPathKey(fp) === itemKey);
+                    return (
+                      <label
+                        key={pl.id}
+                        className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.06] cursor-pointer text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggleTrackInPlaylist(pl.id, displayPopoverItem.filePath!, checked)}
+                          className="w-4 h-4 accent-rose-500 flex-shrink-0"
+                        />
+                        <span className="truncate flex-1">{pl.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex items-center gap-1.5 pt-1.5 border-t border-white/[0.08]">
+                <input
+                  type="text"
+                  value={popoverNewName}
+                  onChange={(e) => setPopoverNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCreatePlaylistSubmit(displayPopoverItem.filePath);
+                    }
+                  }}
+                  placeholder={t.library.customNewPlaceholder}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-xs focus:outline-none focus:border-rose-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCreatePlaylistSubmit(displayPopoverItem.filePath)}
+                  disabled={!popoverNewName.trim()}
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 disabled:opacity-40 text-white text-xs font-medium"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </ModalSheet>
+
+      {lyricsBatchResult && (
         <LyricsBatchResultModal
+          isOpen={lyricsBatchModalOpen}
           foundCount={lyricsBatchResult.foundCount}
           notFoundItems={lyricsBatchResult.notFoundItems}
           onPlayWithLyrics={(item) => {
@@ -3169,12 +3154,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         />
       )}
 
-      {orderEditorTarget && (
+      {displayOrderEditorTarget && (
         <PlaylistOrderModal
-          folderPath={orderEditorTarget.folderPath}
-          folderLabel={orderEditorTarget.label}
+          isOpen={Boolean(orderEditorTarget)}
+          folderPath={displayOrderEditorTarget.folderPath}
+          folderLabel={displayOrderEditorTarget.label}
           folderItems={items.filter(
-            (it) => (it.folderName || SINGLE_GROUP_KEY) === orderEditorTarget.groupKey
+            (it) => (it.folderName || SINGLE_GROUP_KEY) === displayOrderEditorTarget.groupKey
           )}
           onClose={() => setOrderEditorTarget(null)}
           onSaved={async () => {

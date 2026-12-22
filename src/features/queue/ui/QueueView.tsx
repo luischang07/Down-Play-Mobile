@@ -170,10 +170,10 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
               </div>
               <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-300 ${
+                  className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ${
                     task.status === 'paused' ? 'bg-amber-400' : 'bg-rose-500'
                   }`}
-                  style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
+                  style={{ transform: `scaleX(${Math.min(100, Math.max(0, task.progress)) / 100})` }}
                 />
               </div>
             </div>
@@ -325,18 +325,6 @@ export const QueueView: React.FC<QueueViewProps> = ({
 }) => {
   const { t } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'active' | 'pending' | 'completed' | 'error'>('all');
-  const [cardsExpanded, setCardsExpanded] = useState(false);
-  const rootRef = React.useRef<HTMLDivElement | null>(null);
-
-  React.useEffect(() => {
-    const scrollParent = rootRef.current?.closest('.mobile-scroll');
-    if (!scrollParent) return;
-    const onScroll = () => {
-      setCardsExpanded(scrollParent.scrollTop > 24);
-    };
-    scrollParent.addEventListener('scroll', onScroll, { passive: true });
-    return () => scrollParent.removeEventListener('scroll', onScroll);
-  }, []);
 
   const {
     activeTasks,
@@ -454,118 +442,65 @@ export const QueueView: React.FC<QueueViewProps> = ({
   ];
 
   return (
-    <div ref={rootRef} className="max-w-5xl mx-auto py-3 px-1 space-y-4 pb-20">
-      {/* Resumen superior (compacto por defecto, grande al hacer scroll) */}
-      <div
-        onClick={() => setCardsExpanded((v) => !v)}
-        className={`grid grid-cols-2 lg:grid-cols-4 transition-all duration-200 ${
-          cardsExpanded ? 'gap-3' : 'gap-2'
-        }`}
-      >
-        <div
-          className={`ws-panel flex items-center justify-between gap-2 overflow-hidden transition-all duration-200 ${
-            cardsExpanded ? 'p-3.5' : 'px-2.5 py-2'
-          }`}
-        >
+    <div className="max-w-5xl mx-auto py-3 px-1 space-y-4 pb-20">
+      {/* Resumen superior */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="ws-panel flex items-center justify-between gap-2 overflow-hidden p-3">
           <div className="min-w-0 flex-1">
             <span className="text-[10px] font-medium text-slate-400 block truncate">
               {t.queue.speedLabel}
             </span>
-            <div
-              className={`font-bold font-mono truncate ${
-                cardsExpanded ? 'text-base mt-0.5' : 'text-xs'
-              }`}
-            >
+            <div className="font-bold font-mono truncate text-sm mt-0.5">
               {currentSpeed}
             </div>
           </div>
-          <div
-            className={`rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 flex-shrink-0 ${
-              cardsExpanded ? 'w-9 h-9' : 'w-7 h-7'
-            }`}
-          >
-            <Zap className={cardsExpanded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+          <div className="rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 flex-shrink-0 w-8 h-8">
+            <Zap className="w-4 h-4" />
           </div>
         </div>
 
-        <div
-          className={`ws-panel flex items-center justify-between gap-2 overflow-hidden transition-all duration-200 ${
-            cardsExpanded ? 'p-3.5' : 'px-2.5 py-2'
-          }`}
-        >
+        <div className="ws-panel flex items-center justify-between gap-2 overflow-hidden p-3">
           <div className="min-w-0 flex-1">
             <span className="text-[10px] font-medium text-slate-400 block truncate">
               {t.queue.remainingTimeLabel}
             </span>
-            <div
-              className={`font-bold font-mono truncate ${
-                cardsExpanded ? 'text-base mt-0.5' : 'text-xs'
-              }`}
-            >
+            <div className="font-bold font-mono truncate text-sm mt-0.5">
               {currentEta}
             </div>
           </div>
-          <div
-            className={`rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 flex-shrink-0 ${
-              cardsExpanded ? 'w-9 h-9' : 'w-7 h-7'
-            }`}
-          >
-            <Clock className={cardsExpanded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 flex-shrink-0 w-8 h-8">
+            <Clock className="w-4 h-4" />
           </div>
         </div>
 
-        <div
-          className={`ws-panel flex items-center justify-between gap-2 overflow-hidden transition-all duration-200 ${
-            cardsExpanded ? 'p-3.5' : 'px-2.5 py-2'
-          }`}
-        >
+        <div className="ws-panel flex items-center justify-between gap-2 overflow-hidden p-3">
           <div className="min-w-0 flex-1">
             <span className="text-[10px] font-medium text-slate-400 block truncate">
               {t.queue.inProgressLabel}
             </span>
-            <div
-              className={`font-bold font-mono truncate ${
-                cardsExpanded ? 'text-base mt-0.5' : 'text-xs'
-              }`}
-            >
+            <div className="font-bold font-mono truncate text-sm mt-0.5">
               {countActive}{' '}
               <span className="text-[11px] text-slate-400 font-normal">
                 / {maxConcurrentDownloads <= 0 ? 15 : Math.min(15, maxConcurrentDownloads)}
               </span>
             </div>
           </div>
-          <div
-            className={`rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 flex-shrink-0 ${
-              cardsExpanded ? 'w-9 h-9' : 'w-7 h-7'
-            }`}
-          >
-            <Download className={cardsExpanded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 flex-shrink-0 w-8 h-8">
+            <Download className="w-4 h-4" />
           </div>
         </div>
 
-        <div
-          className={`ws-panel flex items-center justify-between gap-2 overflow-hidden transition-all duration-200 ${
-            cardsExpanded ? 'p-3.5' : 'px-2.5 py-2'
-          }`}
-        >
+        <div className="ws-panel flex items-center justify-between gap-2 overflow-hidden p-3">
           <div className="min-w-0 flex-1">
             <span className="text-[10px] font-medium text-slate-400 block truncate">
               {t.queue.completedLabel}
             </span>
-            <div
-              className={`font-bold font-mono truncate ${
-                cardsExpanded ? 'text-base mt-0.5' : 'text-xs'
-              }`}
-            >
+            <div className="font-bold font-mono truncate text-sm mt-0.5">
               {countCompleted}
             </div>
           </div>
-          <div
-            className={`rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0 ${
-              cardsExpanded ? 'w-9 h-9' : 'w-7 h-7'
-            }`}
-          >
-            <CheckCircle2 className={cardsExpanded ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 flex-shrink-0 w-8 h-8">
+            <CheckCircle2 className="w-4 h-4" />
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, m } from 'motion/react';
+import { AnimatePresence, animate, m, useMotionValue } from 'motion/react';
 import {
   ChevronDown,
   Maximize,
@@ -64,8 +64,9 @@ const PlayerScrubberBar: React.FC<PlayerScrubberBarProps> = React.memo(
     const activeRef = useRef(false);
     const effectiveDuration = duration > 0 ? duration : storeDuration;
     const displayTime = scrubTime !== null ? scrubTime : currentTime;
-    const progressPct =
-      effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayTime / effectiveDuration) * 100)) : 0;
+    const progressRatio =
+      effectiveDuration > 0 ? Math.min(1, Math.max(0, displayTime / effectiveDuration)) : 0;
+    const progressPct = progressRatio * 100;
 
     const calcRatio = (clientX: number) => {
       const el = trackRef.current;
@@ -102,22 +103,28 @@ const PlayerScrubberBar: React.FC<PlayerScrubberBarProps> = React.memo(
       >
         <div className="w-full h-1.5 rounded-full bg-white/30 overflow-hidden">
           <div
-            className="h-full rounded-full"
+            className="w-full h-full rounded-full origin-left"
             style={{
-              width: `${progressPct}%`,
+              transform: `scaleX(${progressRatio})`,
               backgroundColor: 'var(--accent-pink)',
             }}
           />
         </div>
         <div
-          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full shadow-md ${
-            isScrubbing ? 'w-4 h-4 scale-115' : 'w-3.5 h-3.5'
-          }`}
+          className="pointer-events-none absolute inset-x-0 top-1/2"
           style={{
-            left: `${progressPct}%`,
-            backgroundColor: 'var(--accent-pink)',
+            transform: `translate3d(${progressPct}%, -50%, 0)`,
           }}
-        />
+        >
+          <div
+            className={`-ml-[7px] w-3.5 h-3.5 rounded-full shadow-md transition-transform duration-150 ${
+              isScrubbing ? 'scale-[1.25]' : 'scale-100'
+            }`}
+            style={{
+              backgroundColor: 'var(--accent-pink)',
+            }}
+          />
+        </div>
       </div>
     );
   }
@@ -198,6 +205,7 @@ interface PlayerSheetProps {
   onMinimize: () => void;
   onEnterPip: () => void;
   onStageRectChange: (rect: VideoSlotRect | null) => void;
+  onStageDragOffsetChange?: (offsetY: number) => void;
   onFullscreenChange: (fs: boolean) => void;
   exitFullscreenRef?: React.MutableRefObject<(() => boolean) | null>;
 }
@@ -235,13 +243,17 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   onMinimize,
   onEnterPip,
   onStageRectChange,
+  onStageDragOffsetChange,
   onFullscreenChange,
   exitFullscreenRef,
 }) => {
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'upnext' | 'lyrics'>('upnext');
   const [showFullscreenLyrics, setShowFullscreenLyrics] = useState(false);
-  const [dragY, setDragY] = useState(0);
+  const offscreenY = typeof window !== 'undefined' ? window.innerHeight : 900;
+  const dragY = useMotionValue(offscreenY);
+  const dragReturnAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const stageOverlayRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscape, setIsLandscape] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
@@ -266,14 +278,22 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const headerDragRef = useRef<{ y: number; t: number; moved: boolean } | null>(null);
+  const headerDragRef = useRef<{
+    startY: number;
+    lastY: number;
+    lastT: number;
+    vy: number;
+    moved: boolean;
+  } | null>(null);
   const stageGestureRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
+    lastY: number;
+    lastT: number;
+    vy: number;
     startTime: number;
     startScrollTop: number;
-    t: number;
     mode: 'pending' | 'h-scrub' | 'v-minimize' | 'v-scroll';
     rect: DOMRect;
   } | null>(null);
@@ -351,16 +371,45 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     if (!el) return;
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
+      const currentDragY = dragY.get();
       const next = {
         left: r.left,
-        top: r.top,
+        top: r.top - currentDragY,
         width: r.width,
         height: r.height,
       };
-      setStageRect(next);
+      setStageRect((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next
+      );
       onStageRectChange(next);
+      onStageDragOffsetChange?.(currentDragY);
     }
-  }, [onStageRectChange]);
+  }, [dragY, onStageRectChange, onStageDragOffsetChange]);
+
+  // Apply drag/sheet translation directly to <video> and stage overlay with zero React re-renders
+  useEffect(() => {
+    const applyDragOffset = (dy: number) => {
+      onStageDragOffsetChange?.(dy);
+      if (stageOverlayRef.current) {
+        stageOverlayRef.current.style.transform =
+          Math.abs(dy) < 0.1 ? '' : `translate3d(0, ${dy.toFixed(1)}px, 0)`;
+      }
+    };
+    applyDragOffset(dragY.get());
+    const unsub = dragY.on('change', applyDragOffset);
+    return () => {
+      unsub();
+      dragReturnAnimRef.current?.stop();
+      dragReturnAnimRef.current = null;
+      onStageDragOffsetChange?.(0);
+    };
+  }, [dragY, onStageDragOffsetChange]);
 
   const beginScrub = useCallback(
     (ratio: number) => {
@@ -412,7 +461,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       window.removeEventListener('resize', measureStage);
       onStageRectChange(null);
     };
-  }, [dragY, isFullscreen, isLandscape, measureStage, onStageRectChange]);
+  }, [isFullscreen, isLandscape, measureStage, onStageRectChange]);
 
   const setFullscreenMode = useCallback(
     (next: boolean) => {
@@ -590,9 +639,11 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      vy: 0,
       startTime: videoRef.current?.currentTime ?? getPlaybackTime().currentTime,
       startScrollTop: sheetScrollRef.current?.scrollTop ?? 0,
-      t: performance.now(),
       mode: 'pending',
       rect,
     };
@@ -646,7 +697,14 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       sheetScrollRef.current.scrollTop = Math.max(0, g.startScrollTop - dy);
       measureStage();
     } else if (g.mode === 'v-minimize') {
-      setDragY(Math.max(0, dy));
+      const now = performance.now();
+      const dt = Math.max(8, now - g.lastT);
+      const instantVy = ((e.clientY - g.lastY) / dt) * 1000;
+      g.vy = g.vy * 0.4 + instantVy * 0.6;
+      g.lastY = e.clientY;
+      g.lastT = now;
+      dragReturnAnimRef.current?.stop();
+      dragY.set(Math.max(0, dy));
     }
   };
 
@@ -673,12 +731,17 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
     if (g.mode === 'v-minimize') {
       const dy = Math.max(0, e.clientY - g.startY);
-      const dt = Math.max(16, performance.now() - g.t) / 1000;
-      const vy = dy / dt;
+      const vy = performance.now() - g.lastT > 80 ? 0 : g.vy;
       const sheetH = sheetRef.current?.clientHeight || window.innerHeight;
-      setDragY(0);
       if (shouldMinimizeFromDrag(dy, vy, sheetH)) {
         onMinimize();
+      } else {
+        dragReturnAnimRef.current?.stop();
+        dragReturnAnimRef.current = animate(dragY, 0, {
+          type: 'spring',
+          stiffness: 360,
+          damping: 36,
+        });
       }
       return;
     }
@@ -691,28 +754,46 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const handleHeaderDragStart = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    headerDragRef.current = { y: e.clientY, t: performance.now(), moved: false };
+    dragReturnAnimRef.current?.stop();
+    headerDragRef.current = {
+      startY: e.clientY,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      vy: 0,
+      moved: false,
+    };
   };
 
   const handleHeaderDragMove = (e: React.PointerEvent) => {
     const start = headerDragRef.current;
     if (!start) return;
-    const dy = Math.max(0, e.clientY - start.y);
+    const now = performance.now();
+    const dt = Math.max(8, now - start.lastT);
+    const instantVy = ((e.clientY - start.lastY) / dt) * 1000;
+    start.vy = start.vy * 0.4 + instantVy * 0.6;
+    start.lastY = e.clientY;
+    start.lastT = now;
+    const dy = Math.max(0, e.clientY - start.startY);
     if (dy > 8) start.moved = true;
-    setDragY(dy);
+    dragY.set(dy);
   };
 
   const handleHeaderDragEnd = (e: React.PointerEvent) => {
     const start = headerDragRef.current;
     headerDragRef.current = null;
     if (!start) return;
-    const dy = Math.max(0, e.clientY - start.y);
-    const dt = Math.max(16, performance.now() - start.t) / 1000;
-    const vy = dy / dt;
+    const dy = Math.max(0, e.clientY - start.startY);
+    const vy = performance.now() - start.lastT > 80 ? 0 : start.vy;
     const sheetH = sheetRef.current?.clientHeight || window.innerHeight;
-    setDragY(0);
     if (shouldMinimizeFromDrag(dy, vy, sheetH)) {
       onMinimize();
+    } else {
+      dragReturnAnimRef.current?.stop();
+      dragReturnAnimRef.current = animate(dragY, 0, {
+        type: 'spring',
+        stiffness: 360,
+        damping: 36,
+      });
     }
   };
 
@@ -939,14 +1020,14 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     <>
       <m.div
         ref={sheetRef}
-        initial={{ y: '100%' }}
-        animate={{ y: dragY }}
-        exit={{ y: '100%' }}
-        onUpdate={measureStage}
+        initial={{ y: offscreenY }}
+        animate={{ y: 0 }}
+        exit={{ y: offscreenY }}
         onAnimationComplete={measureStage}
         transition={{ type: 'spring', stiffness: 360, damping: 36 }}
         className="fixed inset-0 z-40 bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden select-none"
         style={{
+          y: dragY,
           paddingTop: 'var(--safe-top)',
           paddingBottom: 'var(--safe-bottom)',
         }}
@@ -1105,66 +1186,82 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
           {/* Tab Body: Up Next or Lyrics (audio only) */}
           <div className={isLandscape ? 'min-h-[220px]' : 'flex-1 min-h-0 overflow-hidden'}>
-            {activeTab === 'upnext' || !isAudio ? (
-              <div className={`${isLandscape ? '' : 'h-full mobile-scroll'} px-3 pb-4 space-y-1.5`}>
-                {playlist.map((item) => {
-                  const isCurrent =
-                    item.id === task.id || (task.filePath && item.filePath === task.filePath);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectTask(item)}
-                      className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${
-                        isCurrent
-                          ? 'bg-rose-500/15 border border-rose-500/30'
-                          : 'bg-white/[0.03] active:bg-white/[0.07]'
-                      }`}
-                    >
-                      <div className="w-11 h-11 rounded-xl overflow-hidden bg-black/40 flex-shrink-0 flex items-center justify-center">
-                        {item.thumbnail ? (
-                          <img
-                            src={item.thumbnail}
-                            alt={item.title}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Music className="w-4 h-4 text-rose-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={`text-xs font-semibold truncate ${
-                            isCurrent ? 'text-rose-400' : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {item.title}
+            <AnimatePresence mode="wait" initial={false}>
+              {activeTab === 'upnext' || !isAudio ? (
+                <m.div
+                  key="tab-upnext"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.14 }}
+                  className={`${isLandscape ? '' : 'h-full mobile-scroll'} px-3 pb-4 space-y-1.5`}
+                >
+                  {playlist.map((item) => {
+                    const isCurrent =
+                      item.id === task.id || (task.filePath && item.filePath === task.filePath);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onSelectTask(item)}
+                        className={`w-full flex items-center gap-3 p-2 rounded-xl text-left transition-colors ${
+                          isCurrent
+                            ? 'bg-rose-500/15 border border-rose-500/30'
+                            : 'bg-white/[0.03] active:bg-white/[0.07]'
+                        }`}
+                      >
+                        <div className="w-11 h-11 rounded-xl overflow-hidden bg-black/40 flex-shrink-0 flex items-center justify-center">
+                          {item.thumbnail ? (
+                            <img
+                              src={item.thumbnail}
+                              alt={item.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Music className="w-4 h-4 text-rose-400" />
+                          )}
                         </div>
-                        <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                          {item.channel || item.format}
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              isCurrent ? 'text-rose-400' : 'text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {item.title}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                            {item.channel || item.format}
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="h-full relative overflow-hidden">
-                <Suspense fallback={null}>
-                  <LyricsStage
-                    track={task}
-                    videoRef={videoRef}
-                    resumePromptTime={resumePromptTime}
-                    onPrevious={hasNavigation ? onPrevious : undefined}
-                    onNext={hasNavigation ? onNext : undefined}
-                    onOwnFullscreenChange={(fs) => {
-                      ownLyricsFullscreenRef.current = fs;
-                    }}
-                    onClose={() => setActiveTab('upnext')}
-                  />
-                </Suspense>
-              </div>
-            )}
+                      </button>
+                    );
+                  })}
+                </m.div>
+              ) : (
+                <m.div
+                  key="tab-lyrics"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.14 }}
+                  className="h-full relative overflow-hidden"
+                >
+                  <Suspense fallback={null}>
+                    <LyricsStage
+                      track={task}
+                      videoRef={videoRef}
+                      resumePromptTime={resumePromptTime}
+                      onPrevious={hasNavigation ? onPrevious : undefined}
+                      onNext={hasNavigation ? onNext : undefined}
+                      onOwnFullscreenChange={(fs) => {
+                        ownLyricsFullscreenRef.current = fs;
+                      }}
+                      onClose={() => setActiveTab('upnext')}
+                    />
+                  </Suspense>
+                </m.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </m.div>
@@ -1174,6 +1271,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
         stageRect &&
         createPortal(
           <div
+            ref={stageOverlayRef}
             onPointerDown={handleStagePointerDown}
             onPointerMove={handleStagePointerMove}
             onPointerUp={handleStagePointerEnd}
@@ -1184,6 +1282,10 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               top: `${stageRect.top}px`,
               width: `${stageRect.width}px`,
               height: `${stageRect.height}px`,
+              transform:
+                Math.abs(dragY.get()) >= 0.1
+                  ? `translate3d(0, ${dragY.get().toFixed(1)}px, 0)`
+                  : undefined,
               zIndex: 52,
               touchAction: 'none',
             }}
@@ -1241,143 +1343,176 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
             {renderResumePrompt(false)}
 
-            {controlsVisible && renderInStageBottomControls(false)}
+            <AnimatePresence>
+              {controlsVisible && (
+                <m.div
+                  key="stage-bottom-controls"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                >
+                  {renderInStageBottomControls(false)}
+                </m.div>
+              )}
+            </AnimatePresence>
           </div>,
           document.body
         )}
 
       {/* Immersive Fullscreen Overlay Portal (works for BOTH Video and Audio!) */}
-      {isFullscreen &&
-        createPortal(
-          <m.div
-            ref={fsContainerRef}
-            initial={{ opacity: 0.72, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-            onPointerDown={handleStagePointerDown}
-            onPointerMove={handleStagePointerMove}
-            onPointerUp={handleStagePointerEnd}
-            onPointerCancel={handleStagePointerEnd}
-            className={`dark-surface fixed inset-0 z-[65] select-none touch-none flex flex-col justify-between ${
-              isAudio ? 'bg-[#0b0d14]' : ''
-            }`}
-          >
-            {/* Full-bleed blurred cover art or embedded lyrics for Audio fullscreen (keeps media fullscreen control bar) */}
-            {isAudio && showFullscreenLyrics ? (
-              <div className="absolute inset-0 z-[15] overflow-hidden touch-pan-y">
-                <Suspense fallback={null}>
-                  <LyricsStage
-                    track={task}
-                    videoRef={videoRef}
-                    embedded={true}
-                    isFullscreen={true}
-                    controlsVisible={controlsVisible}
-                    resumePromptTime={resumePromptTime}
-                    onPrevious={hasNavigation ? onPrevious : undefined}
-                    onNext={hasNavigation ? onNext : undefined}
-                    onClose={() => setShowFullscreenLyrics(false)}
-                  />
-                </Suspense>
-              </div>
-            ) : isAudio ? (
-              <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden">
-                {task.thumbnail ? (
-                  <>
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0"
-                      style={{
-                        background:
-                          'radial-gradient(85% 65% at 50% 35%, color-mix(in srgb, var(--accent-pink) 24%, transparent) 0%, rgba(11, 13, 20, 0.88) 65%, #07090f 100%)',
-                      }}
+      {createPortal(
+        <AnimatePresence>
+          {isFullscreen && (
+            <m.div
+              key="player-fullscreen-overlay"
+              ref={fsContainerRef}
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.985 }}
+              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+              onPointerDown={handleStagePointerDown}
+              onPointerMove={handleStagePointerMove}
+              onPointerUp={handleStagePointerEnd}
+              onPointerCancel={handleStagePointerEnd}
+              className={`dark-surface fixed inset-0 z-[65] select-none touch-none flex flex-col justify-between ${
+                isAudio ? 'bg-[#0b0d14]' : ''
+              }`}
+            >
+              {/* Full-bleed blurred cover art or embedded lyrics for Audio fullscreen (keeps media fullscreen control bar) */}
+              {isAudio && showFullscreenLyrics ? (
+                <div className="absolute inset-0 z-[15] overflow-hidden touch-pan-y">
+                  <Suspense fallback={null}>
+                    <LyricsStage
+                      track={task}
+                      videoRef={videoRef}
+                      embedded={true}
+                      isFullscreen={true}
+                      controlsVisible={controlsVisible}
+                      resumePromptTime={resumePromptTime}
+                      onPrevious={hasNavigation ? onPrevious : undefined}
+                      onNext={hasNavigation ? onNext : undefined}
+                      onClose={() => setShowFullscreenLyrics(false)}
                     />
-                    <img
-                      src={task.thumbnail}
-                      alt={task.title}
-                      className="relative z-[1] w-[min(78vw,340px)] aspect-square rounded-3xl object-cover shadow-2xl border border-white/15"
-                    />
-                  </>
-                ) : (
-                  <div className="w-48 h-48 rounded-3xl bg-white/10 border border-white/15 flex items-center justify-center">
-                    <Music className="w-20 h-20 text-rose-400" />
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {!isAudio && activeSubLang && activeCues.length > 0 && (
-              <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                <SubtitleOverlayWrapper
-                  cues={activeCues}
-                  subtitleStyle={subtitleStyle}
-                  isFullscreen={true}
-                  controlsVisible={controlsVisible}
-                  containerRef={fsContainerRef}
-                  onUpdateStyle={updateSubtitleStyle}
-                />
-              </div>
-            )}
-
-            {seekIndicator && (
-              <div
-                key={seekIndicator.nonce}
-                className={`absolute top-1/2 -translate-y-1/2 pointer-events-none z-[68] ${
-                  seekIndicator.side === 'left'
-                    ? 'left-[20%] -translate-x-1/2'
-                    : 'right-[20%] translate-x-1/2'
-                }`}
-              >
-                <div className="px-4 py-2.5 rounded-full bg-black/80 border border-white/25 text-white text-sm font-bold flex items-center gap-2 shadow-2xl animate-action-feedback">
-                  {seekIndicator.side === 'left' ? (
+                  </Suspense>
+                </div>
+              ) : isAudio ? (
+                <div className="absolute inset-0 pointer-events-none flex items-center justify-center overflow-hidden">
+                  {task.thumbnail ? (
                     <>
-                      <RotateCcw className="w-4 h-4" />
-                      <span>-{seekIndicator.seconds}s</span>
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            'radial-gradient(85% 65% at 50% 35%, color-mix(in srgb, var(--accent-pink) 24%, transparent) 0%, rgba(11, 13, 20, 0.88) 65%, #07090f 100%)',
+                        }}
+                      />
+                      <img
+                        src={task.thumbnail}
+                        alt={task.title}
+                        className="relative z-[1] w-[min(78vw,340px)] aspect-square rounded-3xl object-cover shadow-2xl border border-white/15"
+                      />
                     </>
                   ) : (
-                    <>
-                      <span>+{seekIndicator.seconds}s</span>
-                      <RotateCw className="w-4 h-4" />
-                    </>
+                    <div className="w-48 h-48 rounded-3xl bg-white/10 border border-white/15 flex items-center justify-center">
+                      <Music className="w-20 h-20 text-rose-400" />
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              ) : null}
 
-            {swipeHud && (
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-[68] px-5 py-2.5 rounded-2xl bg-black/80 border border-white/25 text-white text-center shadow-2xl">
-                <div className="text-base font-bold font-mono">
-                  {formatDuration(swipeHud.target)}{' '}
-                  <span className="text-white/60 text-xs">/ {formatDuration(duration)}</span>
+              {!isAudio && activeSubLang && activeCues.length > 0 && (
+                <div className="absolute inset-0 pointer-events-none overflow-hidden">
+                  <SubtitleOverlayWrapper
+                    cues={activeCues}
+                    subtitleStyle={subtitleStyle}
+                    isFullscreen={true}
+                    controlsVisible={controlsVisible}
+                    containerRef={fsContainerRef}
+                    onUpdateStyle={updateSubtitleStyle}
+                  />
                 </div>
-                <div className="text-xs font-mono text-rose-300">
-                  {formatSignedDelta(swipeHud.delta)}
+              )}
+
+              {seekIndicator && (
+                <div
+                  key={seekIndicator.nonce}
+                  className={`absolute top-1/2 -translate-y-1/2 pointer-events-none z-[68] ${
+                    seekIndicator.side === 'left'
+                      ? 'left-[20%] -translate-x-1/2'
+                      : 'right-[20%] translate-x-1/2'
+                  }`}
+                >
+                  <div className="px-4 py-2.5 rounded-full bg-black/80 border border-white/25 text-white text-sm font-bold flex items-center gap-2 shadow-2xl animate-action-feedback">
+                    {seekIndicator.side === 'left' ? (
+                      <>
+                        <RotateCcw className="w-4 h-4" />
+                        <span>-{seekIndicator.seconds}s</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>+{seekIndicator.seconds}s</span>
+                        <RotateCw className="w-4 h-4" />
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {controlsVisible ? (
-              <div
-                className={`pointer-events-none relative z-10 flex items-center justify-between gap-3 px-4 pt-3 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-white ${
-                  isAudio && showFullscreenLyrics ? 'pr-48' : ''
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">{task.title}</p>
-                  <p className="text-[11px] text-white/75 truncate">{task.channel || 'Video'}</p>
+              {swipeHud && (
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-[68] px-5 py-2.5 rounded-2xl bg-black/80 border border-white/25 text-white text-center shadow-2xl">
+                  <div className="text-base font-bold font-mono">
+                    {formatDuration(swipeHud.target)}{' '}
+                    <span className="text-white/60 text-xs">/ {formatDuration(duration)}</span>
+                  </div>
+                  <div className="text-xs font-mono text-rose-300">
+                    {formatSignedDelta(swipeHud.delta)}
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div />
-            )}
+              )}
 
-            {renderResumePrompt(true)}
+              <AnimatePresence>
+                {controlsVisible && (
+                  <m.div
+                    key="fs-top-bar"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                    className={`pointer-events-none absolute top-0 inset-x-0 z-10 flex items-center justify-between gap-3 px-4 pt-3 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-white ${
+                      isAudio && showFullscreenLyrics ? 'pr-48' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white truncate">{task.title}</p>
+                      <p className="text-[11px] text-white/75 truncate">{task.channel || 'Video'}</p>
+                    </div>
+                  </m.div>
+                )}
+              </AnimatePresence>
 
-            {controlsVisible && (
-              <div className="relative z-20">{renderInStageBottomControls(true)}</div>
-            )}
-          </m.div>,
-          document.body
-        )}
+              {renderResumePrompt(true)}
+
+              <AnimatePresence>
+                {controlsVisible && (
+                  <m.div
+                    key="fs-bottom-controls"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                    className="absolute bottom-0 inset-x-0 z-20"
+                  >
+                    {renderInStageBottomControls(true)}
+                  </m.div>
+                )}
+              </AnimatePresence>
+            </m.div>
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
     </>
   );
 };

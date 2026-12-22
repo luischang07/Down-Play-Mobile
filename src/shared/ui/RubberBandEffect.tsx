@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { prefersReducedMotionNow, usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 const MAX_STRETCH_PX = 52;
 const RESISTANCE = 135;
@@ -12,7 +13,11 @@ function findScrollable(start: HTMLElement | null): HTMLElement | null {
  * scrollable containers (`.mobile-scroll` and overflow-y scroll containers) across the app.
  */
 export const RubberBandEffect: React.FC = () => {
+  const reducedMotion = usePrefersReducedMotion();
+
   useEffect(() => {
+    if (reducedMotion || prefersReducedMotionNow()) return;
+
     let scroller: HTMLElement | null = null;
     let startY = 0;
     let startX = 0;
@@ -31,6 +36,7 @@ export const RubberBandEffect: React.FC = () => {
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      if (prefersReducedMotionNow()) return;
       if (e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
       if (!target || target.closest('[data-scrubber="true"]')) return;
@@ -97,7 +103,7 @@ export const RubberBandEffect: React.FC = () => {
       document.removeEventListener('touchend', onTouchEnd);
       document.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, []);
+  }, [reducedMotion]);
 
   return null;
 };

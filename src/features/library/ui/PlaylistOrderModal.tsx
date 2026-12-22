@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,8 +15,11 @@ import { PlatformService } from '../../../infrastructure/platform/platform';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { parseOrderMap, serializeOrderMapToJson } from '../domain/playlistOrder';
 import { isForbiddenObjectKey } from '../../../shared/lib/safeUrl';
+import { prefersReducedMotionNow } from '../../../shared/hooks/usePrefersReducedMotion';
+import { ModalSheet } from '../../../shared/ui/ModalSheet';
 
 interface PlaylistOrderModalProps {
+  isOpen?: boolean;
   folderPath: string;
   folderLabel: string;
   folderItems: DownloadTask[];
@@ -88,6 +90,7 @@ function serializeRowsToJson(rows: OrderRow[]): string {
 }
 
 export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
+  isOpen = true,
   folderPath,
   folderLabel,
   folderItems,
@@ -107,7 +110,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const dragIndexRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const backdropMouseDownRef = useRef(false);
   const touchHoldCleanupRef = useRef<(() => void) | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const settleTimerRef = useRef<number | null>(null);
@@ -118,6 +120,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   folderItemsRef.current = folderItems;
 
   useEffect(() => {
+    if (!isOpen) return;
     let cancelled = false;
     setIsLoading(true);
     setError(null);
@@ -143,7 +146,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [folderPath]);
+  }, [folderPath, isOpen]);
 
   useEffect(() => {
     return () => {
@@ -159,6 +162,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSaving) {
         onClose();
@@ -168,7 +172,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isSaving, onClose]);
+  }, [isOpen, isSaving, onClose]);
 
   const moveRow = (fromIndex: number, toIndex: number) => {
     if (fromIndex === toIndex) return;
@@ -207,9 +211,7 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
         : rects[0].height + 4;
     const initialDraggedMid = slotMids[startIndex];
 
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersReducedMotion = prefersReducedMotionNow();
 
     draggedNode.style.position = 'relative';
     draggedNode.style.zIndex = '20';
@@ -556,30 +558,19 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
     }
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      data-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      onTouchStart={(e) => e.stopPropagation()}
-      onMouseDown={(e) => {
-        backdropMouseDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (!isSaving && backdropMouseDownRef.current && e.target === e.currentTarget) {
-          onClose();
-        }
-        backdropMouseDownRef.current = false;
-      }}
+  return (
+    <ModalSheet
+      open={isOpen}
+      onClose={isSaving ? undefined : onClose}
+      closeOnBackdrop={!isSaving}
+      ariaLabel={t.library.editOrderJsonTitle}
+      zIndexClassName="z-50"
+      backdropClassName="backdrop-blur-sm"
+      panelClassName="relative z-10 isolate ws-panel w-full max-w-2xl max-h-[85vh] flex flex-col border border-white/[0.1] overflow-hidden"
     >
       <div
-        aria-hidden="true"
-        className="fixed inset-0 bg-black/70 backdrop-blur-sm pointer-events-none"
-      />
-      <div
-        className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] ws-panel w-full max-w-2xl max-h-[85vh] flex flex-col border border-white/[0.1] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        className="flex flex-col flex-1 min-h-0 max-h-[85vh]"
       >
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-white/[0.08] flex items-start justify-between gap-3 flex-shrink-0">
@@ -794,7 +785,6 @@ export const PlaylistOrderModal: React.FC<PlaylistOrderModalProps> = ({
           </div>
         </div>
       </div>
-    </div>,
-    document.body
+    </ModalSheet>
   );
 };

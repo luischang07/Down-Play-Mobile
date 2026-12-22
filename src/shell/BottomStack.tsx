@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { ActiveTab } from '../shared/types';
 import { ContextSearchBar } from './ContextSearchBar';
@@ -18,6 +18,8 @@ interface BottomStackProps {
   miniPlayerStrip?: React.ReactNode;
 }
 
+const STACK_EASE = [0.23, 1, 0.32, 1] as const;
+
 export const BottomStack: React.FC<BottomStackProps> = ({
   currentTab,
   isKeyboardOpen,
@@ -33,21 +35,25 @@ export const BottomStack: React.FC<BottomStackProps> = ({
   miniPlayerStrip,
 }) => {
   const stackRef = useRef<HTMLDivElement | null>(null);
+  const lastHeightRef = useRef<number>(-1);
 
-  useEffect(() => {
+  const updateStackHeight = useCallback(() => {
     const el = stackRef.current;
     if (!el) return;
-    const updateHeight = () => {
-      const h = Math.ceil(el.getBoundingClientRect().height);
-      document.documentElement.style.setProperty('--stack-h', `${h}px`);
-    };
-    updateHeight();
-    const ro = new ResizeObserver(updateHeight);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [currentTab, isKeyboardOpen, hideSearchBar, Boolean(miniPlayerStrip)]);
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (lastHeightRef.current === h) return;
+    lastHeightRef.current = h;
+    document.documentElement.style.setProperty('--stack-h', `${h}px`);
+  }, []);
 
+  const hasMiniPlayer = Boolean(miniPlayerStrip);
   const showSearch = !(hideSearchBar && !isKeyboardOpen);
+
+  useEffect(() => {
+    updateStackHeight();
+    window.addEventListener('resize', updateStackHeight);
+    return () => window.removeEventListener('resize', updateStackHeight);
+  }, [currentTab, isKeyboardOpen, showSearch, hasMiniPlayer, updateStackHeight]);
 
   return (
     <div
@@ -58,14 +64,15 @@ export const BottomStack: React.FC<BottomStackProps> = ({
         paddingBottom: isKeyboardOpen ? '6px' : 'calc(var(--safe-bottom) + 6px)',
       }}
     >
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} onExitComplete={updateStackHeight}>
         {showSearch && (
           <m.div
             key="search-bar-slot"
-            initial={{ height: 0, opacity: 0, y: 18 }}
-            animate={{ height: 'auto', opacity: 1, y: 0 }}
-            exit={{ height: 0, opacity: 0, y: 18 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 18, pointerEvents: 'none' }}
+            transition={{ duration: 0.2, ease: STACK_EASE }}
+            onAnimationComplete={updateStackHeight}
             className="pointer-events-auto"
           >
             <ContextSearchBar
@@ -83,15 +90,16 @@ export const BottomStack: React.FC<BottomStackProps> = ({
         )}
       </AnimatePresence>
 
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} onExitComplete={updateStackHeight}>
         {!isKeyboardOpen && miniPlayerStrip && (
           <m.div
             key="mini-player-strip-slot"
-            initial={{ height: 0, opacity: 0, y: 20 }}
-            animate={{ height: 'auto', opacity: 1, y: 0 }}
-            exit={{ height: 0, opacity: 0, y: 20 }}
-            transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-            className="pointer-events-auto overflow-hidden px-3 pt-0.5"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20, pointerEvents: 'none' }}
+            transition={{ duration: 0.22, ease: STACK_EASE }}
+            onAnimationComplete={updateStackHeight}
+            className="pointer-events-auto px-3 pt-0.5"
           >
             {miniPlayerStrip}
           </m.div>
