@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   animate,
-  motion,
+  m,
   useMotionValue,
   useTransform,
 } from 'motion/react';
@@ -232,7 +232,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
       />
 
       {/* Layer 1: 3D Push-Over Content Card */}
-      <motion.div
+      <m.div
         className="relative z-10 w-full h-full bg-[var(--bg-app)] flex flex-col overflow-hidden"
         style={{
           transform: cardTransform,
@@ -291,7 +291,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             miniPlayerStrip={miniPlayerStrip}
           />
         </div>
-      </motion.div>
+      </m.div>
     </div>
   );
 };

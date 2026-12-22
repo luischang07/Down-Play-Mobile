@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { ActiveTab } from '../shared/types';
 import { ContextSearchBar } from './ContextSearchBar';
 
@@ -60,7 +60,7 @@ export const BottomStack: React.FC<BottomStackProps> = ({
     >
       <AnimatePresence initial={false}>
         {showSearch && (
-          <motion.div
+          <m.div
             key="search-bar-slot"
             initial={{ height: 0, opacity: 0, y: 18 }}
             animate={{ height: 'auto', opacity: 1, y: 0 }}
@@ -79,13 +79,13 @@ export const BottomStack: React.FC<BottomStackProps> = ({
               onFilterChange={onFilterChange}
               onDeleteRecentUrl={onDeleteRecentUrl}
             />
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence initial={false}>
         {!isKeyboardOpen && miniPlayerStrip && (
-          <motion.div
+          <m.div
             key="mini-player-strip-slot"
             initial={{ height: 0, opacity: 0, y: 20 }}
             animate={{ height: 'auto', opacity: 1, y: 0 }}
@@ -94,7 +94,7 @@ export const BottomStack: React.FC<BottomStackProps> = ({
             className="pointer-events-auto overflow-hidden px-3 pt-0.5"
           >
             {miniPlayerStrip}
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>

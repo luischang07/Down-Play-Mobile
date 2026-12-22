@@ -5,9 +5,7 @@ import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
 import { AnalyzerView, PersistedTrimState } from '../features/analyzer/ui/AnalyzerView';
-import { QueueView } from '../features/queue/ui/QueueView';
-import { LibraryView } from '../features/library/ui/LibraryView';
-import { RepeatMode } from '../features/player/ui/AudioPlayerBar';
+import type { RepeatMode } from '../features/player/ui/AudioPlayerBar';
 import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from '../infrastructure/platform/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from '../features/queue/domain/downloadEma';
 import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
@@ -20,7 +18,7 @@ import {
   sanitizePersistedSettings,
 } from '../shared/lib/storageSanitizers';
 import { LanguageProvider } from './providers/LanguageContext';
-import { normalizeLanguage, translations } from '../shared/i18n/translations';
+import { getLoadedTranslation, loadTranslation, normalizeLanguage } from '../shared/i18n/translations';
 import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
 import { localizeAppError } from '../shared/lib/errorMessages';
 import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
@@ -30,7 +28,6 @@ import { movePendingTaskStep, movePendingTaskToTop } from '../features/queue/dom
 import { MobileShell } from '../shell/MobileShell';
 import { useKeyboardInset } from '../shell/useKeyboardInset';
 import { useBackHandler } from '../shell/useBackHandler';
-import { PlayerHost } from '../player/PlayerHost';
 import {
   VideoMetadata,
   DownloadTask,
@@ -47,6 +44,15 @@ import {
   MAX_PERSISTED_QUEUE_TASKS,
 } from '../shared/constants/app';
 
+const QueueView = React.lazy(() =>
+  import('../features/queue/ui/QueueView').then((m) => ({ default: m.QueueView }))
+);
+const LibraryView = React.lazy(() =>
+  import('../features/library/ui/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const PlayerHost = React.lazy(() =>
+  import('../player/PlayerHost').then((m) => ({ default: m.PlayerHost }))
+);
 const SettingsView = React.lazy(() =>
   import('../features/settings/ui/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
@@ -221,6 +227,9 @@ export const MobileApp: React.FC = () => {
   });
 
   const activeLanguage: Language = normalizeLanguage(settings.language);
+  useEffect(() => {
+    void loadTranslation(activeLanguage);
+  }, [activeLanguage]);
   const activeThemeMode: ThemeMode = normalizeThemeMode(settings.theme);
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -289,6 +298,9 @@ export const MobileApp: React.FC = () => {
   }, [tasks]);
 
   useEffect(() => {
+    if (!playbackSession) {
+      setMiniPlayerStrip(null);
+    }
     try {
       if (playbackSession && playbackSession.viewMode === 'mini' && playbackSession.task.filePath) {
         localStorage.setItem(
@@ -466,7 +478,7 @@ export const MobileApp: React.FC = () => {
       if (!trimmed) return;
       const err = validateMediaUrl(trimmed);
       if (!err.valid) {
-        showToast(translations[activeLanguage].analyzer.validationInvalidUrl, 'error');
+        showToast(getLoadedTranslation(activeLanguage).analyzer.validationInvalidUrl, 'error');
         return;
       }
 
@@ -571,7 +583,7 @@ export const MobileApp: React.FC = () => {
               : t
           )
         );
-        showToast(translations[activeLanguage].app.downloadComplete, 'success');
+        showToast(getLoadedTranslation(activeLanguage).app.downloadComplete, 'success');
       },
       onError: ({ taskId, error }) => {
         activeDownloadsRef.current.delete(taskId);
@@ -728,7 +740,7 @@ export const MobileApp: React.FC = () => {
       setTasks((prev) => [task, ...prev]);
       setCurrentTab('queue');
       setFilterQuery('');
-      showToast(translations[activeLanguage].app.addedToQueue, 'success');
+      showToast(getLoadedTranslation(activeLanguage).app.addedToQueue, 'success');
     },
     [activeLanguage, showToast]
   );
@@ -757,7 +769,7 @@ export const MobileApp: React.FC = () => {
       setTasks((prev) => [...newTasks, ...prev]);
       setCurrentTab('queue');
       setFilterQuery('');
-      showToast(translations[activeLanguage].analyzer.playlistAddedToQueue(newTasks.length), 'success');
+      showToast(getLoadedTranslation(activeLanguage).analyzer.playlistAddedToQueue(newTasks.length), 'success');
     },
     [activeLanguage, showToast]
   );
@@ -780,7 +792,7 @@ export const MobileApp: React.FC = () => {
       setTasks((prev) => [...newTasks, ...prev]);
       setCurrentTab('queue');
       setFilterQuery('');
-      showToast(translations[activeLanguage].analyzer.batchAddedToast(newTasks.length), 'success');
+      showToast(getLoadedTranslation(activeLanguage).analyzer.batchAddedToast(newTasks.length), 'success');
     },
     [activeLanguage, showToast]
   );
@@ -960,7 +972,7 @@ export const MobileApp: React.FC = () => {
         onAnalyzeUrl={(u) => handleSearch(u)}
         onFilterChange={setFilterQuery}
         onDeleteRecentUrl={handleDeleteRecentUrl}
-        miniPlayerStrip={miniPlayerStrip}
+        miniPlayerStrip={playbackSession ? miniPlayerStrip : null}
       >
         {currentTab === 'analyzer' && (
           <AnalyzerView
@@ -990,38 +1002,40 @@ export const MobileApp: React.FC = () => {
         )}
 
         {currentTab === 'queue' && (
-          <QueueView
-            tasks={tasks}
-            filterQuery={filterQuery}
-            queueSpeed={globalSpeed}
-            queueEta={globalEta}
-            maxConcurrentDownloads={settings.maxConcurrentDownloads}
-            onClearCompleted={() => setTasks((prev) => prev.filter((t) => t.status !== 'completed'))}
-            onClearCancelled={() => setTasks((prev) => prev.filter((t) => t.status !== 'cancelled'))}
-            onCancelTask={(id) => PlatformService.cancelDownload(id)}
-            onPauseTask={(id) => PlatformService.pauseDownload(id)}
-            onResumeTask={(id) =>
-              setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'pending' } : t)))
-            }
-            onRetryTask={(id) =>
-              setTasks((prev) =>
-                prev.map((t) => (t.id === id ? { ...t, status: 'pending', error: undefined, progress: 0 } : t))
-              )
-            }
-            onRemoveTask={(id) => setTasks((prev) => prev.filter((t) => t.id !== id))}
-            onMoveTaskToTop={(id) => setTasks((prev) => movePendingTaskToTop(prev, id))}
-            onMoveTaskUp={(id) => setTasks((prev) => movePendingTaskStep(prev, id, -1))}
-            onMoveTaskDown={(id) => setTasks((prev) => movePendingTaskStep(prev, id, 1))}
-            onOpenLocation={(path) => {
-              if (!path) return;
-              PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
-                const msg = err instanceof Error ? err.message : String(err);
-                showToast(msg || 'Unable to open folder', 'error');
-              });
-            }}
-            onPlayMedia={handlePlayMedia}
-            onGoToAnalyzer={() => navigateToTab('analyzer')}
-          />
+          <Suspense fallback={null}>
+            <QueueView
+              tasks={tasks}
+              filterQuery={filterQuery}
+              queueSpeed={globalSpeed}
+              queueEta={globalEta}
+              maxConcurrentDownloads={settings.maxConcurrentDownloads}
+              onClearCompleted={() => setTasks((prev) => prev.filter((t) => t.status !== 'completed'))}
+              onClearCancelled={() => setTasks((prev) => prev.filter((t) => t.status !== 'cancelled'))}
+              onCancelTask={(id) => PlatformService.cancelDownload(id)}
+              onPauseTask={(id) => PlatformService.pauseDownload(id)}
+              onResumeTask={(id) =>
+                setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'pending' } : t)))
+              }
+              onRetryTask={(id) =>
+                setTasks((prev) =>
+                  prev.map((t) => (t.id === id ? { ...t, status: 'pending', error: undefined, progress: 0 } : t))
+                )
+              }
+              onRemoveTask={(id) => setTasks((prev) => prev.filter((t) => t.id !== id))}
+              onMoveTaskToTop={(id) => setTasks((prev) => movePendingTaskToTop(prev, id))}
+              onMoveTaskUp={(id) => setTasks((prev) => movePendingTaskStep(prev, id, -1))}
+              onMoveTaskDown={(id) => setTasks((prev) => movePendingTaskStep(prev, id, 1))}
+              onOpenLocation={(path) => {
+                if (!path) return;
+                PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(msg || 'Unable to open folder', 'error');
+                });
+              }}
+              onPlayMedia={handlePlayMedia}
+              onGoToAnalyzer={() => navigateToTab('analyzer')}
+            />
+          </Suspense>
         )}
 
         {currentTab === 'library' && (
@@ -1042,39 +1056,41 @@ export const MobileApp: React.FC = () => {
                 </button>
               </div>
             )}
-            <LibraryView
-              completedTasks={completedTasks}
-              downloadPath={settings.downloadPath}
-              filterQuery={filterQuery}
-              publicStorage={settings.publicStorage ?? true}
-              onOpenLocation={(path) => {
-              if (!path) return;
-              PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
-                const msg = err instanceof Error ? err.message : String(err);
-                showToast(msg || 'Unable to open folder', 'error');
-              });
-            }}
-              onPlayMedia={handlePlayMedia}
-              onGoToAnalyzer={() => navigateToTab('analyzer')}
-              onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
-              selectedPlaylistFolder={selectedLibraryPlaylist}
-              onSelectPlaylistFolder={setSelectedLibraryPlaylist}
-              selectedCustomId={selectedLibraryCustomId}
-              onSelectCustomId={setSelectedLibraryCustomId}
-              onFileDeleted={(deletedPath) => {
-                const norm = normalizeMediaPathKey(deletedPath);
-                setTasks((prev) =>
-                  prev.filter((t) => !t.filePath || normalizeMediaPathKey(t.filePath) !== norm)
-                );
-                setPlaybackSession((prev) => {
-                  if (!prev) return null;
-                  if (prev.task.filePath && normalizeMediaPathKey(prev.task.filePath) === norm) {
-                    return null;
-                  }
-                  return prev;
+            <Suspense fallback={null}>
+              <LibraryView
+                completedTasks={completedTasks}
+                downloadPath={settings.downloadPath}
+                filterQuery={filterQuery}
+                publicStorage={settings.publicStorage ?? true}
+                onOpenLocation={(path) => {
+                if (!path) return;
+                PlatformService.shareOrOpenFile(path).catch((err: unknown) => {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showToast(msg || 'Unable to open folder', 'error');
                 });
               }}
-            />
+                onPlayMedia={handlePlayMedia}
+                onGoToAnalyzer={() => navigateToTab('analyzer')}
+                onUpdatePath={(path) => handleSaveSettings({ ...settings, downloadPath: path })}
+                selectedPlaylistFolder={selectedLibraryPlaylist}
+                onSelectPlaylistFolder={setSelectedLibraryPlaylist}
+                selectedCustomId={selectedLibraryCustomId}
+                onSelectCustomId={setSelectedLibraryCustomId}
+                onFileDeleted={(deletedPath) => {
+                  const norm = normalizeMediaPathKey(deletedPath);
+                  setTasks((prev) =>
+                    prev.filter((t) => !t.filePath || normalizeMediaPathKey(t.filePath) !== norm)
+                  );
+                  setPlaybackSession((prev) => {
+                    if (!prev) return null;
+                    if (prev.task.filePath && normalizeMediaPathKey(prev.task.filePath) === norm) {
+                      return null;
+                    }
+                    return prev;
+                  });
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -1101,50 +1117,54 @@ export const MobileApp: React.FC = () => {
         )}
       </MobileShell>
 
-      <PlayerHost
-        task={playbackSession?.task ?? null}
-        playlist={playbackSession?.playlist ?? []}
-        viewMode={playbackSession?.viewMode ?? 'full'}
-        streamNonce={playbackSession?.streamNonce}
-        autoPlay={playbackSession?.autoPlay ?? true}
-        resumePlayback={settings.resumePlayback}
-        isShuffle={isShuffle}
-        repeatMode={repeatMode}
-        onToggleShuffle={() => setIsShuffle((s) => !s)}
-        onCycleRepeat={() =>
-          setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
-        }
-        onSelectTask={(nextTask) =>
-          setPlaybackSession((prev) => {
-            if (!prev) return null;
-            if (isSamePlaybackTask(prev.task, nextTask)) {
-              return prev;
+      {playbackSession && (
+        <Suspense fallback={null}>
+          <PlayerHost
+            task={playbackSession.task}
+            playlist={playbackSession.playlist}
+            viewMode={playbackSession.viewMode}
+            streamNonce={playbackSession.streamNonce}
+            autoPlay={playbackSession.autoPlay ?? true}
+            resumePlayback={settings.resumePlayback}
+            isShuffle={isShuffle}
+            repeatMode={repeatMode}
+            onToggleShuffle={() => setIsShuffle((s) => !s)}
+            onCycleRepeat={() =>
+              setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
             }
-            playbackHistoryRef.current.push(prev.task);
-            return { ...prev, task: nextTask, streamNonce: Date.now() };
-          })
-        }
-        onPrevious={() => navigatePlaybackTrack(-1)}
-        onNext={() => navigatePlaybackTrack(1)}
-        onTrackEnded={handleTrackEnded}
-        onMinimize={() =>
-          setPlaybackSession((prev) => (prev ? { ...prev, viewMode: 'mini' } : null))
-        }
-        onExpand={() =>
-          setPlaybackSession((prev) => (prev ? { ...prev, viewMode: 'full' } : null))
-        }
-        onClose={() => {
-          lastClosedSessionRef.current = playbackSession;
-          setPlaybackSession(null);
-        }}
-        onCloseWithUndo={() => {
-          lastClosedSessionRef.current = playbackSession;
-          setPlaybackSession(null);
-          showToast('Player closed', 'success', 2500);
-        }}
-        onStripReady={setMiniPlayerStrip}
-        exitFullscreenRef={exitPlayerFullscreenRef}
-      />
+            onSelectTask={(nextTask) =>
+              setPlaybackSession((prev) => {
+                if (!prev) return null;
+                if (isSamePlaybackTask(prev.task, nextTask)) {
+                  return prev;
+                }
+                playbackHistoryRef.current.push(prev.task);
+                return { ...prev, task: nextTask, streamNonce: Date.now() };
+              })
+            }
+            onPrevious={() => navigatePlaybackTrack(-1)}
+            onNext={() => navigatePlaybackTrack(1)}
+            onTrackEnded={handleTrackEnded}
+            onMinimize={() =>
+              setPlaybackSession((prev) => (prev ? { ...prev, viewMode: 'mini' } : null))
+            }
+            onExpand={() =>
+              setPlaybackSession((prev) => (prev ? { ...prev, viewMode: 'full' } : null))
+            }
+            onClose={() => {
+              lastClosedSessionRef.current = playbackSession;
+              setPlaybackSession(null);
+            }}
+            onCloseWithUndo={() => {
+              lastClosedSessionRef.current = playbackSession;
+              setPlaybackSession(null);
+              showToast('Player closed', 'success', 2500);
+            }}
+            onStripReady={setMiniPlayerStrip}
+            exitFullscreenRef={exitPlayerFullscreenRef}
+          />
+        </Suspense>
+      )}
 
       {showYoutubeWelcome &&
         createPortal(

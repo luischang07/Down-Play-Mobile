@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   SlidersHorizontal,
   ListFilter,
@@ -112,7 +112,7 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
       }}
     >
       <div>
-        <motion.div
+        <m.div
           initial={false}
           animate={{ opacity: isOpen ? 1 : 0, x: isOpen ? 0 : -14 }}
           transition={{ ...ITEM_SPRING, delay: isOpen ? 0.04 : 0 }}
@@ -131,11 +131,11 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
               v{APP_VERSION}
             </div>
           </div>
-        </motion.div>
+        </m.div>
 
         <nav className="space-y-1">
           {navItems.map((item, idx) => (
-            <motion.button
+            <m.button
               key={item.key}
               type="button"
               initial={false}
@@ -160,13 +160,13 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
                   {item.badge}
                 </span>
               )}
-            </motion.button>
+            </m.button>
           ))}
         </nav>
       </div>
 
       {/* Engine Status Card */}
-      <motion.div
+      <m.div
         initial={false}
         animate={{ opacity: isOpen ? 1 : 0, y: isOpen ? 0 : 10 }}
         transition={{ ...ITEM_SPRING, delay: isOpen ? 0.28 : 0 }}
@@ -215,7 +215,7 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
               : t.sidebar.ffmpegReady}
           </span>
         </div>
-      </motion.div>
+      </m.div>
     </aside>
   );
 };

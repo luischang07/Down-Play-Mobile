@@ -1,31 +1,39 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import tailwindcss from 'tailwindcss';
-import autoprefixer from 'autoprefixer';
 
 export default defineConfig({
   plugins: [
     react(),
   ],
-  css: {
-    postcss: {
-      plugins: [
-        tailwindcss(),
-        autoprefixer(),
-      ],
-    },
-  },
   base: './',
   server: {
     host: 'localhost',
     port: 5173,
     strictPort: true,
     watch: {
-      ignored: ['**/bin/**', '**/.venv/**', '**/release/**', '**/src-tauri/**']
-    }
+      ignored: ['**/bin/**', '**/.venv/**', '**/release/**', '**/src-tauri/**'],
+    },
   },
   build: {
     outDir: 'dist',
-    emptyOutDir: true
-  }
+    emptyOutDir: true,
+    target: 'es2020',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/scheduler/')) {
+            return 'vendor-react';
+          }
+          if (
+            id.includes('node_modules/motion/') ||
+            id.includes('node_modules/framer-motion/') ||
+            id.includes('node_modules/motion-dom/') ||
+            id.includes('node_modules/motion-utils/')
+          ) {
+            return 'vendor-motion';
+          }
+        },
+      },
+    },
+  },
 });

@@ -1,6 +1,12 @@
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Language } from '../../shared/types';
-import { translations, TranslationSchema } from '../../shared/i18n/translations';
+import {
+  defaultTranslation,
+  getLoadedTranslation,
+  isTranslationLoaded,
+  loadTranslation,
+  TranslationSchema,
+} from '../../shared/i18n/translations';
 
 interface LanguageContextValue {
   language: Language;
@@ -11,7 +17,7 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue>({
   language: 'es',
   setLanguage: () => {},
-  t: translations.es,
+  t: defaultTranslation,
 });
 
 export const LanguageProvider: React.FC<{
@@ -19,13 +25,44 @@ export const LanguageProvider: React.FC<{
   onChangeLanguage: (lang: Language) => void;
   children: React.ReactNode;
 }> = ({ language, onChangeLanguage, children }) => {
+  const [loadedDict, setLoadedDict] = useState<TranslationSchema>(() =>
+    getLoadedTranslation(language)
+  );
+
+  useEffect(() => {
+    if (isTranslationLoaded(language)) {
+      const cached = getLoadedTranslation(language);
+      setLoadedDict((prev) => (prev === cached ? prev : cached));
+      return;
+    }
+
+    let cancelled = false;
+    loadTranslation(language)
+      .then((dict) => {
+        if (!cancelled) {
+          setLoadedDict(dict);
+        }
+      })
+      .catch(() => {
+        // Keep the previously loaded dictionary rendered if dynamic load fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [language]);
+
+  const currentT = isTranslationLoaded(language)
+    ? getLoadedTranslation(language)
+    : loadedDict;
+
   const value = useMemo<LanguageContextValue>(
     () => ({
       language,
       setLanguage: onChangeLanguage,
-      t: translations[language] || translations.es,
+      t: currentT,
     }),
-    [language, onChangeLanguage]
+    [language, onChangeLanguage, currentT]
   );
 
   return (

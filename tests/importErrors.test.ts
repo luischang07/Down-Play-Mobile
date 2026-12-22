@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { translations } from '../src/shared/i18n/translations.ts';
+import { getLoadedTranslation, loadTranslation } from '../src/shared/i18n/translations.ts';
 import { extractRawErrorMessage, localizeImportError } from '../src/features/playlist-import/domain/importErrors.ts';
 
-test('localizeImportError maps Amazon and URL validation codes to English and Spanish', () => {
-  const enErrors = translations.en.importModal.errors;
-  const esErrors = translations.es.importModal.errors;
+test('localizeImportError maps Amazon and URL validation codes to English and Spanish', async () => {
+  const en = await loadTranslation('en');
+  const es = getLoadedTranslation('es');
+  const enErrors = en.importModal.errors;
+  const esErrors = es.importModal.errors;
 
   assert.equal(
     localizeImportError('ERR_AMAZON_EMPTY_PLAYLIST', enErrors, enErrors.genericImport),
@@ -29,8 +31,9 @@ test('localizeImportError maps Amazon and URL validation codes to English and Sp
   );
 });
 
-test('localizeImportError preserves detail suffix for prefixed error codes and handles fallbacks', () => {
-  const enErrors = translations.en.importModal.errors;
+test('localizeImportError preserves detail suffix for prefixed error codes and handles fallbacks', async () => {
+  const en = await loadTranslation('en');
+  const enErrors = en.importModal.errors;
 
   assert.equal(
     localizeImportError('ERR_AMAZON_WEBVIEW_INIT: access denied', enErrors, enErrors.genericImport),

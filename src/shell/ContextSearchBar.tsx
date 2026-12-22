@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { Search, ArrowRight, X, Clock } from 'lucide-react';
 import { ActiveTab } from '../shared/types';
 import { getSearchBarMode, extractFirstHttpUrl } from './searchContext';
@@ -118,7 +118,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                   <ArrowRight className="w-4 h-4 text-[var(--text-secondary)] flex-shrink-0" />
                 </button>
               ) : (
-                <motion.div
+                <m.div
                   key={s.url}
                   data-no-drawer-swipe="true"
                   layout
@@ -165,7 +165,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                     </div>
                   </div>
                   <ArrowRight className="w-4 h-4 text-[var(--text-secondary)] flex-shrink-0" />
-                </motion.div>
+                </m.div>
               )
             )}
           </AnimatePresence>

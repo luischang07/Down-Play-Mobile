@@ -1,6 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ChevronDown,
   Maximize,
@@ -806,7 +806,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
   const renderResumePrompt = (isFs: boolean) => (
     <AnimatePresence>
       {resumePromptTime !== null && (
-        <motion.div
+        <m.div
           key={`resume-prompt-${isFs ? 'fs' : 'mini'}`}
           initial={{ x: '-105%', opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
@@ -850,7 +850,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               Continue
             </button>
           </div>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );
@@ -861,7 +861,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
 
   return (
     <>
-      <motion.div
+      <m.div
         ref={sheetRef}
         initial={{ y: '100%' }}
         animate={{ y: dragY }}
@@ -1091,7 +1091,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             )}
           </div>
         </div>
-      </motion.div>
+      </m.div>
 
       {/* Non-maximized In-Stage Overlay Portal (for BOTH Video and Audio!) */}
       {!isFullscreen &&
@@ -1174,7 +1174,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       {/* Immersive Fullscreen Overlay Portal (works for BOTH Video and Audio!) */}
       {isFullscreen &&
         createPortal(
-          <motion.div
+          <m.div
             ref={fsContainerRef}
             initial={{ opacity: 0.72, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -1300,7 +1300,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
             {controlsVisible && (
               <div className="relative z-20">{renderInStageBottomControls(true)}</div>
             )}
-          </motion.div>,
+          </m.div>,
           document.body
         )}
     </>

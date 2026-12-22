@@ -1,6 +1,6 @@
 {
   "name": "down-play-mobile",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Standalone Android media downloader and player",
   "scripts": {

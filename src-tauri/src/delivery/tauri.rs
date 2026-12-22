@@ -1024,13 +1024,12 @@ pub fn run() {
             cancel_playlist_import
         ])
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            #[cfg(all(debug_assertions, feature = "dev-log"))]
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Info)
+                    .build(),
+            )?;
             // Pre-register media, thumbnail, and subtitle roots before the WebView mounts
             // so a restored minimized player can immediately stream video/audio and thumbnails.
             if let Ok(dirs) = app.handle().downplay().get_public_dirs() {

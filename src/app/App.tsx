@@ -26,7 +26,7 @@ import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists
 import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
-import { normalizeLanguage, translations } from '../shared/i18n/translations';
+import { getLoadedTranslation, normalizeLanguage } from '../shared/i18n/translations';
 import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
 import {
   clampUiZoom,
@@ -623,11 +623,11 @@ export const App: React.FC = () => {
         applyTaskProgress(payload);
       },
       onComplete: ({ taskId, filePath, isMusic }) => {
-        const liveT = translations[settingsRef.current.language || 'es'];
+        const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
         finalizeTaskComplete(taskId, filePath, isMusic, liveT.app.downloadComplete);
       },
       onError: ({ taskId, error }) => {
-        const liveT = translations[settingsRef.current.language || 'es'];
+        const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
         finalizeTaskError(taskId, error, liveT.app.downloadError(error));
       },
       onCancelled: ({ taskId }) => finalizeTaskStatus(taskId, 'cancelled'),
@@ -643,7 +643,7 @@ export const App: React.FC = () => {
   const handleSearch = async (url: string, options?: { noPlaylist?: boolean }) => {
     const check = validateMediaUrl(url);
     if (!check.valid) {
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
       const msg =
         check.reason === 'empty'
           ? liveT.analyzer.validationEmpty
@@ -676,14 +676,14 @@ export const App: React.FC = () => {
         });
       }
 
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
       if (data.isPlaylist && data.entries) {
         showToast(liveT.analyzer.playlistAnalyzeSuccess(data.entries.length), 'success');
       } else {
         showToast(liveT.app.analyzeSuccess, 'success');
       }
     } catch (err: unknown) {
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
       showToast(extractRawErrorMessage(err, liveT.app.analyzeError), 'error');
     } finally {
       setIsLoading(false);
@@ -701,11 +701,11 @@ export const App: React.FC = () => {
           applyTaskProgress({ taskId: task.id, ...data });
         },
         (filePath, isMusic) => {
-          const liveT = translations[settingsRef.current.language || 'es'];
+          const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
           finalizeTaskComplete(task.id, filePath, isMusic, liveT.app.downloadCompleteNamed(task.title));
         },
         (error) => {
-          const liveT = translations[settingsRef.current.language || 'es'];
+          const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
           finalizeTaskError(task.id, error, liveT.app.downloadErrorNamed(task.title, error));
         },
         settingsRef.current,
@@ -717,7 +717,7 @@ export const App: React.FC = () => {
       emaTrackerRef.current.remove(task.id);
       const current = tasksRef.current.find((t) => t.id === task.id);
       if (current?.status === 'cancelled' || current?.status === 'paused') return;
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
       const msg = extractRawErrorMessage(err, liveT.app.downloadStartError);
       setTasks((prev) =>
         prev.map((t) =>
@@ -809,7 +809,7 @@ export const App: React.FC = () => {
     };
 
     setTasks((prev) => [newTask, ...prev]);
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
     showToast(liveT.app.addedToQueue, 'success');
     setCurrentTab('queue');
   };
@@ -851,7 +851,7 @@ export const App: React.FC = () => {
     });
 
     setTasks((prev) => [...newTasks, ...prev]);
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
     showToast(liveT.analyzer.playlistAddedToQueue(newTasks.length), 'success');
     setCurrentTab('queue');
   };
@@ -878,7 +878,7 @@ export const App: React.FC = () => {
     }));
 
     setTasks((prev) => [...newTasks, ...prev]);
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
     showToast(liveT.analyzer.batchAddedToast(newTasks.length), 'success');
     setCurrentTab('queue');
   };
@@ -1147,20 +1147,20 @@ export const App: React.FC = () => {
 
   const handleClearCompleted = () => {
     setTasks((prev) => prev.filter((t) => t.status !== 'completed'));
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
     showToast(liveT.app.clearedCompleted, 'success');
   };
 
   const handleClearCancelled = () => {
     setTasks((prev) => prev.filter((t) => t.status !== 'cancelled'));
-    const liveT = translations[settingsRef.current.language || 'es'];
+    const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
     showToast(liveT.app.clearedCancelled, 'success');
   };
 
   const handleOpenLocation = (filePath?: string) => {
     const targetPath = filePath || settings.downloadPath;
     PlatformService.shareOrOpenFile(targetPath).catch((err) => {
-      const liveT = translations[settingsRef.current.language || 'es'];
+      const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
       showToast(extractRawErrorMessage(err, liveT.common.openFolder), 'error');
     });
   };
@@ -1257,7 +1257,7 @@ export const App: React.FC = () => {
   }, [activeDownloadCount]);
 
   const activeLanguage: Language = normalizeLanguage(settings.language);
-  const activeT = translations[activeLanguage];
+  const activeT = getLoadedTranslation(activeLanguage);
   const activeDownloading = tasks.filter((t) => t.status === 'downloading');
   const queueMetrics = emaTrackerRef.current.getStabilizedQueueMetrics(tasks);
   const globalSpeed =
@@ -1584,7 +1584,7 @@ export const App: React.FC = () => {
             onPlayInSystem={(path) => {
               if (path) {
                 PlatformService.playFile(path).catch((err) => {
-                  const liveT = translations[settingsRef.current.language || 'es'];
+                  const liveT = getLoadedTranslation(settingsRef.current.language || 'es');
                   showToast(extractRawErrorMessage(err, liveT.app.downloadStartError), 'error');
                 });
               }
