@@ -90,6 +90,13 @@ Includes **7 themes** (**Dark**, **Light**, **Ice Cream**, **OLED**, **Midnight*
 
 ---
 
+## 🖥️ Platform Support
+
+- **Android (8.0+ / API 26):** Available now ([**Download APK**](https://github.com/luischang07/Down-Play-Mobile/releases/latest)).
+- **Windows (10 / 11):** Available via [**Down-Play Desktop**](https://github.com/Fasutto/Down-Play) ([**Download Desktop Release**](https://github.com/Fasutto/Down-Play/releases/latest)).
+
+---
+
 <div align="center">
 
 <sub>
