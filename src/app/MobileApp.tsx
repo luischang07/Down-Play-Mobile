@@ -895,6 +895,7 @@ export const MobileApp: React.FC = () => {
           <AnalyzerView
             metadata={metadata}
             currentUrl={currentUrl}
+            recentUrls={recentUrls}
             isLoading={isLoading}
             onSearch={handleSearch}
             onAddDownload={handleAddDownload}

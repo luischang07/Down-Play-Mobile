@@ -777,9 +777,13 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             val text = runCatching {
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                val clip = cm?.primaryClip
-                if (clip != null && clip.itemCount > 0) {
-                    clip.getItemAt(0)?.coerceToText(activity)?.toString()
+                if (cm != null && cm.hasPrimaryClip()) {
+                    val clip = cm.primaryClip
+                    if (clip != null && clip.itemCount > 0) {
+                        clip.getItemAt(0)?.coerceToText(activity)?.toString()
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }

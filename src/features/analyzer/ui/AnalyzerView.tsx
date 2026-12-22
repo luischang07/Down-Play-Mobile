@@ -28,7 +28,7 @@ import { useLanguage } from '../../../app/providers/LanguageContext';
 import { buildYouTubeEmbedUrl, DEFAULT_VIDEO_CODEC } from '../../../shared/constants/app';
 
 const playlistSelectionCache = new WeakMap<VideoMetadata, Set<number>>();
-let lastAutoPastedClipboardUrl = '';
+const seenAutoPastedUrls = new Set<string>();
 import { SubtitlePicker } from './SubtitlePicker';
 import { MarqueeText } from '../../../shared/ui/MarqueeText';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
@@ -48,6 +48,7 @@ export interface PersistedTrimState {
 interface AnalyzerViewProps {
   metadata: VideoMetadata | null;
   currentUrl: string;
+  recentUrls?: string[];
   isLoading: boolean;
   onSearch: (url: string, options?: { noPlaylist?: boolean }) => void;
   onAddDownload: (options: {
@@ -101,6 +102,7 @@ interface AnalyzerViewProps {
 export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   metadata,
   currentUrl,
+  recentUrls = [],
   isLoading,
   onSearch,
   onAddDownload,
@@ -179,7 +181,16 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
 
   useEffect(() => {
     setInputUrl(currentUrl || '');
+    if (currentUrl.trim()) {
+      seenAutoPastedUrls.add(currentUrl.trim());
+    }
   }, [currentUrl]);
+
+  useEffect(() => {
+    for (const url of recentUrls) {
+      if (url.trim()) seenAutoPastedUrls.add(url.trim());
+    }
+  }, [recentUrls]);
 
   const trimEnabled = trimState.enabled;
   const splitChapters = trimState.splitChapters;
@@ -210,11 +221,11 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         if (
           extracted &&
           isSupportedAutoPasteUrl(extracted) &&
-          extracted !== lastAutoPastedClipboardUrl &&
+          !seenAutoPastedUrls.has(extracted) &&
           extracted !== lastAutoPastedRef.current &&
           !inputUrl.trim()
         ) {
-          lastAutoPastedClipboardUrl = extracted;
+          seenAutoPastedUrls.add(extracted);
           lastAutoPastedRef.current = extracted;
           setInputUrl(extracted);
           setValidationError(null);

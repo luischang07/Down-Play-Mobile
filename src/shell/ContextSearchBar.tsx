@@ -1,10 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Link2, Search, ArrowRight, X, Clock } from 'lucide-react';
+import { Search, ArrowRight, X, Clock } from 'lucide-react';
 import { ActiveTab } from '../shared/types';
 import { getSearchBarMode, extractFirstHttpUrl } from './searchContext';
 import { useLanguage } from '../app/providers/LanguageContext';
-import { PlatformService } from '../infrastructure/platform/platform';
 
 interface ContextSearchBarProps {
   currentTab: ActiveTab;
@@ -34,7 +33,6 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
   const { t } = useLanguage();
   const mode = getSearchBarMode(currentTab);
   const [focused, setFocused] = useState(false);
-  const [clipboardUrl, setClipboardUrl] = useState<string | null>(null);
   const [arrivalPulseKey, setArrivalPulseKey] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const draggingRecentRef = useRef(false);
@@ -44,26 +42,6 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
       setArrivalPulseKey((k) => k + 1);
     }
   }, [currentTab]);
-
-  const checkClipboard = async () => {
-    try {
-      const txt = await PlatformService.readClipboardText();
-      if (txt) {
-        const found = extractFirstHttpUrl(txt);
-        setClipboardUrl(found);
-        return found;
-      }
-    } catch {
-      // Clipboard read denied or unsupported
-    }
-    return null;
-  };
-
-  useEffect(() => {
-    if (mode === 'analyze' && focused) {
-      checkClipboard();
-    }
-  }, [mode, focused]);
 
   const isAnalyze = mode === 'analyze';
   const value = isAnalyze ? urlValue : filterQuery;
@@ -97,13 +75,10 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
     submitCurrent();
   };
 
-  const suggestions: { url: string; isClipboard?: boolean }[] = [];
+  const suggestions: { url: string }[] = [];
   if (isAnalyze && focused) {
-    if (clipboardUrl && clipboardUrl !== urlValue.trim()) {
-      suggestions.push({ url: clipboardUrl, isClipboard: true });
-    }
     for (const r of recentUrls.slice(0, 3)) {
-      if (r !== clipboardUrl && r !== urlValue.trim()) {
+      if (r !== urlValue.trim()) {
         suggestions.push({ url: r });
       }
     }
@@ -116,7 +91,7 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
         <div data-no-drawer-swipe="true" className="mb-2 space-y-1.5 animate-slide-up overflow-hidden">
           <AnimatePresence initial={false}>
             {suggestions.map((s) =>
-              s.isClipboard || !onDeleteRecentUrl ? (
+              !onDeleteRecentUrl ? (
                 <button
                   key={s.url}
                   type="button"
@@ -130,11 +105,11 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
                   className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] shadow-2xl text-left active:scale-[0.99] transition-transform"
                 >
                   <div className="w-8 h-8 rounded-xl bg-rose-500/15 text-rose-400 flex items-center justify-center flex-shrink-0">
-                    {s.isClipboard ? <Link2 className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
+                    <Clock className="w-4 h-4" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider">
-                      {s.isClipboard ? 'Clipboard link' : 'Recent'}
+                      Recent
                     </div>
                     <div className="text-xs text-[var(--text-primary)] truncate font-mono">
                       {s.url}
