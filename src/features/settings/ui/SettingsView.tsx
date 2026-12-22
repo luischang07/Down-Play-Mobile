@@ -7,6 +7,7 @@ import { ResolvedTheme } from '../../../shared/lib/theme';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { MOBILE_SETTINGS_I18N } from '../../../shared/i18n/mobileSettingsI18n';
+import { localizeAppError } from '../../../shared/lib/errorMessages';
 import { ThemedDropdown } from '../../../shared/ui/ThemedDropdown';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 
@@ -107,12 +108,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         target === 'browser'
           ? await PlatformService.testCookies(cookiesBrowser, undefined)
           : await PlatformService.testCookies(undefined, cookiesFile);
-      setCookieTestResult(result);
+      setCookieTestResult(
+        result.ok
+          ? result
+          : { ...result, message: localizeAppError(result.message, language) }
+      );
     } catch (err) {
       setCookieTestResult({
         ok: false,
         source: target === 'file' ? 'file' : cookiesBrowser,
-        message: err instanceof Error ? err.message : String(err)
+        message: localizeAppError(err, language)
       });
     } finally {
       setTestingCookieTarget(null);
@@ -136,13 +141,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onEngineUpdated?.();
       onShowToast(msg || t.settings.engineUpdatedToast, 'success');
     } catch (err: unknown) {
-      const msg =
-        typeof err === 'string'
-          ? err
-          : err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
-            ? (err as { message: string }).message
-            : t.settings.engineUpdateErrorToast;
-      onShowToast(msg || t.settings.engineUpdateErrorToast, 'error');
+      onShowToast(localizeAppError(err, language), 'error');
     } finally {
       setIsUpdatingEngine(false);
     }

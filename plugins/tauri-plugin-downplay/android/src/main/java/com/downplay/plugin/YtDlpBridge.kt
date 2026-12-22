@@ -2,6 +2,7 @@ package com.downplay.plugin
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -10,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.Inet4Address
+import java.util.zip.ZipFile
 
 object YtDlpBridge {
     private val initMutex = Mutex()
@@ -126,23 +128,55 @@ object YtDlpBridge {
         }
     }
 
+    private fun hasInternetConnection(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    private fun readZipappVersion(context: Context): String? {
+        return try {
+            val zipPath = File(context.applicationContext.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
+            if (!zipPath.isFile) return null
+            ZipFile(zipPath).use { zf ->
+                val entry = zf.getEntry("yt_dlp/version.py") ?: return null
+                val text = zf.getInputStream(entry).bufferedReader(Charsets.UTF_8).readText()
+                Regex("""__version__\s*=\s*['"]([^'"]+)['"]""").find(text)?.groupValues?.getOrNull(1)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun update(context: Context): Pair<String, String?> {
         ensureInitialized(context)
+        val appCtx = context.applicationContext
+        if (!hasInternetConnection(appCtx)) {
+            throw IllegalStateException("ERR_NO_INTERNET")
+        }
         val status = YoutubeDL.getInstance().updateYoutubeDL(
-            context.applicationContext,
+            appCtx,
             YoutubeDL.UpdateChannel.STABLE
         )
-        runCatching { V8ChallengeServer.invalidate(context) }
-        val ver = version(context)
+        runCatching { V8ChallengeServer.invalidate(appCtx) }
+        val ver = version(appCtx)
         return (status?.name ?: "DONE") to ver
     }
 
     suspend fun version(context: Context): String? {
         ensureInitialized(context)
-        return try {
-            YoutubeDL.getInstance().version(context.applicationContext)
+        val appCtx = context.applicationContext
+        val fromLib = try {
+            YoutubeDL.getInstance().version(appCtx)?.trim()?.takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
         }
+        return fromLib ?: readZipappVersion(appCtx)
     }
 }

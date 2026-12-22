@@ -239,9 +239,12 @@ object V8ChallengeServer {
                             const libSrc = __dpDecodeU16(await android.consumeNamedDataAsArrayBuffer('$libKey'));
                             const coreSrc = __dpDecodeU16(await android.consumeNamedDataAsArrayBuffer('$coreKey'));
                             (0, eval)(libSrc);
+                            const libRoot = (typeof lib !== 'undefined' && lib) ? (lib.lib || lib) : null;
+                            if (libRoot && typeof libRoot === 'object') {
+                                Object.assign(globalThis, libRoot);
+                            }
                             globalThis.require = function(name) {
-                                const root = (typeof lib !== 'undefined' && lib) ? (lib.lib || lib) : null;
-                                const result = root ? root[name] : undefined;
+                                const result = libRoot ? libRoot[name] : undefined;
                                 if (!result) throw new Error('Missing library: ' + name);
                                 return result;
                             };

@@ -1,3 +1,6 @@
+import type { Language } from '../../../shared/types';
+import { classifyAppError, localizeAppError } from '../../../shared/lib/errorMessages.ts';
+
 export type ImportErrorTranslations = Record<string, string>;
 
 const GENERIC_CODE_MAP: Record<string, string> = {
@@ -24,7 +27,8 @@ const NETWORK_ERROR_RE =
 export function localizeImportError(
   raw: string,
   errors: ImportErrorTranslations,
-  fallback: string
+  fallback: string,
+  language?: Language
 ): string {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
@@ -39,7 +43,10 @@ export function localizeImportError(
   }
 
   if (trimmed === 'ERR_NO_INTERNET' || NETWORK_ERROR_RE.test(trimmed)) {
-    return errors.ERR_NO_INTERNET || 'No internet connection. Check your network and try again.';
+    return (
+      errors.ERR_NO_INTERNET ||
+      (language ? localizeAppError('ERR_NO_INTERNET', language) : 'No internet connection. Check your network and try again.')
+    );
   }
 
   const prefixed = /^(ERR_[A-Z0-9_]+):\s*(.+)$/.exec(trimmed);
@@ -48,6 +55,11 @@ export function localizeImportError(
     if (Object.prototype.hasOwnProperty.call(errors, code)) {
       return `${errors[code]} (${detail})`;
     }
+  }
+
+  if (language) {
+    const classified = classifyAppError(trimmed);
+    if (classified) return localizeAppError(classified, language);
   }
 
   return trimmed;

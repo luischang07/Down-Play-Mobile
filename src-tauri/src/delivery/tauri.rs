@@ -927,6 +927,13 @@ pub fn run() {
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("thumbs"));
                 let _ = media_protocol::register_trusted_internal_root(&cache_dir.join("subtitles"));
             }
+            // Auto-update yt-dlp in the background on startup (matching desktop) so fresh
+            // installs immediately upgrade past older bundled versions and refresh status.
+            let startup_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = downloader::update_yt_dlp(&startup_handle).await;
+                let _ = startup_handle.emit("engine-status-updated", ());
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

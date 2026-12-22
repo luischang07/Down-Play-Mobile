@@ -1226,6 +1226,7 @@ pub fn enrich_yt_dlp_error(raw: &str) -> String {
         || lower.contains("nodename nor servname provided")
         || lower.contains("network is unreachable")
         || lower.contains("no route to host")
+        || lower.contains("err_no_internet")
         || lower.contains("[errno 7]")
         || lower.contains("[errno 101]")
     {
@@ -1264,13 +1265,22 @@ pub fn enrich_yt_dlp_error(raw: &str) -> String {
         return "Page not found (404). Check that the URL is valid.".to_string();
     }
     if lower.contains("http error 403") || lower.contains("403: forbidden") {
-        return "Access denied (403).".to_string();
+        return "Access denied (403). Sign in to YouTube in Settings or update yt-dlp and try again.".to_string();
+    }
+    if lower.contains("i/o operation on closed file") || lower.contains("broken pipe") || lower.contains("[errno 32]") {
+        return "ERR_ENGINE_IO".to_string();
+    }
+    if lower.contains("no space left on device") || lower.contains("enospc") {
+        return "ERR_DISK_FULL".to_string();
     }
     if lower.contains("unsupported url") {
         return "This URL is not supported.".to_string();
     }
-    if lower.contains("unable to download webpage") {
+    if lower.contains("unable to download webpage") || lower.contains("unable to download api page") {
         return "Could not access this URL. Check that the link is valid.".to_string();
+    }
+    if lower.contains("traceback (most recent call last)") || lower.contains("exception") {
+        return "ERR_GENERIC_DOWNLOAD".to_string();
     }
 
     let first_line = deduped.lines().next().unwrap_or(&deduped).trim();
@@ -2851,6 +2861,12 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             current_args = build_youtube_client_fallback_args(&current_args);
                             used_cookies = false;
                             continue;
+                        }
+                        if attempt == 0 {
+                            let low_err = res.stderr.to_ascii_lowercase();
+                            if low_err.contains("i/o operation on closed file") || low_err.contains("broken pipe") {
+                                continue;
+                            }
                         }
                         cleanup_stale_temp_artifacts(&last_file_path);
                         let msg = if res.stderr.trim().is_empty() {

@@ -106,7 +106,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   onClose,
   onConfirmDownload
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const initialDraftRef = useRef<PersistedImportDraft | null>(getValidPersistedDraft());
   const d = initialDraftRef.current;
 
@@ -835,7 +835,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 space-y-2.5">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericImport)}</span>
+                    <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericImport, language)}</span>
                   </div>
                   {(sourceError.startsWith('ERR_AMAZON_') ||
                     sourceError.startsWith('ERR_SPOTIFY_') ||
@@ -1021,7 +1021,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
               {sourceError && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
-                  <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericMatch)}</span>
+                  <span>{localizeImportError(sourceError, t.importModal.errors, t.importModal.errors.genericMatch, language)}</span>
                   <button
                     type="button"
                     onClick={() => runMatching(playlist, matchMode)}

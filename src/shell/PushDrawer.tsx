@@ -178,12 +178,16 @@ export const PushDrawer: React.FC<PushDrawerProps> = ({
           </span>
           <span
             className={`flex items-center gap-1.5 font-semibold text-[11px] ${
-              engineStatus && !engineStatus.ytDlpVersion ? 'text-amber-400' : 'text-emerald-400'
+              engineStatus && !engineStatus.ytDlpVersion && !engineStatus.ffmpegReady
+                ? 'text-amber-400'
+                : 'text-emerald-400'
             }`}
           >
             <span
               className={`w-1.5 h-1.5 rounded-full animate-pulse ${
-                engineStatus && !engineStatus.ytDlpVersion ? 'bg-amber-400' : 'bg-emerald-400'
+                engineStatus && !engineStatus.ytDlpVersion && !engineStatus.ffmpegReady
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400'
               }`}
             />
             {t.sidebar.engineReady}

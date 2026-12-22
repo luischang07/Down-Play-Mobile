@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
 import { useLanguage } from '../../../app/providers/LanguageContext';
+import { localizeAppError } from '../../../shared/lib/errorMessages';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import {
@@ -81,7 +82,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
   onOpenLocation,
   onPlayMedia,
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   return (
     <div className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
       <div className="flex items-center gap-3.5 flex-1 min-w-0">
@@ -142,7 +143,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                 <AlertCircle className="w-3 h-3 flex-shrink-0" />
                 <TitleTooltip
                   as="span"
-                  text={task.error || t.queue.downloadErrorFallback}
+                  text={task.error ? localizeAppError(task.error, language) : t.queue.downloadErrorFallback}
                   className="truncate"
                 />
               </span>

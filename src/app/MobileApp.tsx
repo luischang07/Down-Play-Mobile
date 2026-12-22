@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { LogIn, X } from 'lucide-react';
 import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
@@ -15,6 +17,8 @@ import { extractRawErrorMessage } from '../features/playlist-import/domain/impor
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import { LanguageProvider } from './providers/LanguageContext';
 import { normalizeLanguage, translations } from '../shared/i18n/translations';
+import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
+import { localizeAppError } from '../shared/lib/errorMessages';
 import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
 import { joinDownloadPath } from '../features/analyzer/domain/playlist';
 import { deriveFallbackTitleFromUrl } from '../features/analyzer/domain/batchUrls';
@@ -50,6 +54,7 @@ const SETTINGS_STORAGE_KEY = STORAGE_KEYS.settings;
 const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
 const RECENT_URLS_KEY = STORAGE_KEYS.recentUrls;
 const MINIMIZED_PLAYER_KEY = 'downplay_minimized_player_v1';
+const YOUTUBE_WELCOME_SEEN_KEY = 'downplay_yt_welcome_seen_v1';
 
 interface PlaybackSessionState {
   task: DownloadTask;
@@ -150,6 +155,8 @@ export const MobileApp: React.FC = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatusInfo | undefined>(undefined);
   const [storageGranted, setStorageGranted] = useState(true);
+  const [showYoutubeWelcome, setShowYoutubeWelcome] = useState(false);
+  const [signingInWelcomeYt, setSigningInWelcomeYt] = useState(false);
 
   // Persistent selections
   const [persistedFormat, setPersistedFormat] = useState<DownloadFormat | null>('video');
@@ -360,14 +367,66 @@ export const MobileApp: React.FC = () => {
 
     PlatformService.getYoutubeCookieStatus()
       .then((st) => {
-        if (st.signedIn && st.cookiesFile && !settingsRef.current.cookiesFile) {
-          handleSaveSettings({ ...settingsRef.current, cookiesFile: st.cookiesFile });
+        if (st.signedIn && st.cookiesFile) {
+          if (!settingsRef.current.cookiesFile) {
+            handleSaveSettings({ ...settingsRef.current, cookiesFile: st.cookiesFile });
+          }
+          return;
+        }
+        try {
+          if (localStorage.getItem(YOUTUBE_WELCOME_SEEN_KEY) !== '1') {
+            setShowYoutubeWelcome(true);
+          }
+        } catch {
+          // ignore
         }
       })
       .catch(() => {});
 
     return () => unsubEngine();
   }, [refreshEngineStatus, handleSaveSettings]);
+
+  const dismissYoutubeWelcome = useCallback(() => {
+    setShowYoutubeWelcome(false);
+    try {
+      localStorage.setItem(YOUTUBE_WELCOME_SEEN_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showYoutubeWelcome) return;
+    const onCloseModal = () => dismissYoutubeWelcome();
+    window.addEventListener('downplay:close-modal', onCloseModal);
+    return () => window.removeEventListener('downplay:close-modal', onCloseModal);
+  }, [showYoutubeWelcome, dismissYoutubeWelcome]);
+
+  const handleWelcomeYoutubeSignIn = useCallback(async () => {
+    if (signingInWelcomeYt) return;
+    setSigningInWelcomeYt(true);
+    dismissYoutubeWelcome();
+    const ms = MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en;
+    try {
+      const res = await PlatformService.openLoginBrowser(
+        'youtube',
+        'https://accounts.google.com/ServiceLogin?service=youtube'
+      );
+      if (res.success && res.cookiesFile) {
+        handleSaveSettings({ ...settingsRef.current, cookiesFile: res.cookiesFile });
+        showToast(ms.youtubeCookiesSaved, 'success');
+      } else if (!res.cancelled) {
+        showToast(
+          res.error ? localizeAppError(res.error, activeLanguage) : ms.youtubeLoginFailed,
+          'error'
+        );
+      }
+    } catch (e: unknown) {
+      showToast(localizeAppError(e, activeLanguage), 'error');
+    } finally {
+      setSigningInWelcomeYt(false);
+    }
+  }, [signingInWelcomeYt, dismissYoutubeWelcome, activeLanguage, handleSaveSettings, showToast]);
 
   const navigateToTab = useCallback(
     (next: ActiveTab) => {
@@ -426,8 +485,8 @@ export const MobileApp: React.FC = () => {
         setCustomTitle(info.title || '');
         setPersistedTrim({ enabled: false, startSec: 0, endSec: info.duration || 0, splitChapters: false });
       } catch (e: unknown) {
-        const raw = extractRawErrorMessage(e, translations[activeLanguage].app.analyzeError);
-        showToast(raw, 'error');
+        const raw = extractRawErrorMessage(e, '');
+        showToast(localizeAppError(raw, activeLanguage), 'error');
       } finally {
         setIsLoading(false);
       }
@@ -506,12 +565,13 @@ export const MobileApp: React.FC = () => {
       onError: ({ taskId, error }) => {
         activeDownloadsRef.current.delete(taskId);
         emaTrackerRef.current.remove(taskId);
+        const localized = localizeAppError(error, activeLanguage);
         setTasks((prev) =>
           prev.map((t) =>
-            t.id === taskId ? { ...t, status: 'error', error, speed: undefined, eta: undefined, stage: undefined } : t
+            t.id === taskId ? { ...t, status: 'error', error: error || localized, speed: undefined, eta: undefined, stage: undefined } : t
           )
         );
-        showToast(error || translations[activeLanguage].app.downloadError('Unknown error'), 'error');
+        showToast(localized, 'error');
       },
       onCancelled: ({ taskId }) => {
         activeDownloadsRef.current.delete(taskId);
@@ -1074,6 +1134,63 @@ export const MobileApp: React.FC = () => {
         onStripReady={setMiniPlayerStrip}
         exitFullscreenRef={exitPlayerFullscreenRef}
       />
+
+      {showYoutubeWelcome &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-modal="true"
+            onClick={dismissYoutubeWelcome}
+            className="fixed inset-0 z-[75] flex items-center justify-center p-5 bg-black/70 backdrop-blur-sm animate-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400">
+                    <LogIn className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-base font-bold text-[var(--text-primary)] leading-tight">
+                    {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={dismissYoutubeWelcome}
+                  aria-label="Close"
+                  className="p-1.5 rounded-lg text-[var(--text-secondary)] active:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeBody}
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={dismissYoutubeWelcome}
+                  className="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] active:scale-95 transition-transform"
+                >
+                  {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeLater}
+                </button>
+                <button
+                  type="button"
+                  disabled={signingInWelcomeYt}
+                  onClick={() => void handleWelcomeYoutubeSignIn()}
+                  className="btn-action-primary px-4 py-2 text-xs font-semibold gap-1.5 disabled:opacity-50"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>{(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeSignIn}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </LanguageProvider>
   );
 };
