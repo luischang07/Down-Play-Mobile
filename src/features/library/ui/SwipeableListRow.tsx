@@ -189,13 +189,13 @@ export const SwipeableListRow: React.FC<SwipeableListRowProps> = ({
   };
 
   return (
-    <div className={`relative overflow-hidden rounded-[20px] ${className}`.trim()}>
+    <div className={`relative overflow-hidden ${className}`.trim()}>
       {/* Fixed-width action tiles revealed purely via compositor transform + opacity */}
       <div
         ref={trayRef}
         aria-hidden={!isOpen}
         onTouchStart={(e) => e.stopPropagation()}
-        className={`absolute inset-y-0 right-0 flex items-stretch justify-end gap-2 pl-2 overflow-hidden ${
+        className={`absolute inset-y-0 right-0 flex items-stretch justify-end gap-2 pl-2 pr-2 py-1 overflow-hidden ${
           isOpen ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
         style={{

@@ -7,9 +7,9 @@ import {
   loadTranslation,
 } from '../src/shared/i18n/translations.ts';
 
-test('es locale is loaded eagerly and unloaded locales fall back safely until loaded', () => {
-  assert.equal(isTranslationLoaded('es'), true);
-  assert.equal(getLoadedTranslation('es'), defaultTranslation);
+test('en locale is loaded eagerly and unloaded locales fall back safely until loaded', () => {
+  assert.equal(isTranslationLoaded('en'), true);
+  assert.equal(getLoadedTranslation('en'), defaultTranslation);
   assert.equal(isTranslationLoaded('ja'), false);
   assert.equal(getLoadedTranslation('ja'), defaultTranslation);
 });

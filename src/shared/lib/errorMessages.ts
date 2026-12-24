@@ -7,6 +7,7 @@ export type AppErrorCode =
   | 'ERR_COOKIE_LOCKED'
   | 'ERR_PLAYLIST_AUTH'
   | 'ERR_YT_AUTH_REQUIRED'
+  | 'ERR_AUTH_REQUIRED'
   | 'ERR_YT_BLOCKED'
   | 'ERR_RATE_LIMITED'
   | 'ERR_FORMAT_UNAVAILABLE'
@@ -14,6 +15,7 @@ export type AppErrorCode =
   | 'ERR_VIDEO_UNAVAILABLE'
   | 'ERR_NOT_FOUND'
   | 'ERR_FORBIDDEN'
+  | 'ERR_FORBIDDEN_GENERIC'
   | 'ERR_UNSUPPORTED_URL'
   | 'ERR_UNREACHABLE_URL'
   | 'ERR_DISK_FULL'
@@ -28,6 +30,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'Browser cookies could not be read. Sign in again in Settings.',
     ERR_PLAYLIST_AUTH: 'Could not load playlist. Check the link or sign in via Settings.',
     ERR_YT_AUTH_REQUIRED: 'Sign in to YouTube in Settings (or refresh login) to download this video.',
+    ERR_AUTH_REQUIRED: 'This video is private or requires authentication on the source site.',
     ERR_YT_BLOCKED: 'YouTube temporarily blocked this request. Try again or sign in via Settings.',
     ERR_RATE_LIMITED: 'Too many requests (429). Wait a moment and try again.',
     ERR_FORMAT_UNAVAILABLE: 'Selected quality or format is not available for this video.',
@@ -35,6 +38,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'This video is unavailable or has been removed.',
     ERR_NOT_FOUND: 'Page not found (404). Check that the link is valid.',
     ERR_FORBIDDEN: 'Access denied (403). Sign in to YouTube in Settings or update yt-dlp.',
+    ERR_FORBIDDEN_GENERIC: 'Access denied (403). Please retry or update yt-dlp in Settings.',
     ERR_UNSUPPORTED_URL: 'This link is not supported.',
     ERR_UNREACHABLE_URL: 'Could not open this link. Check that the URL is valid.',
     ERR_DISK_FULL: 'Not enough storage space on your device.',
@@ -48,6 +52,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'No se pudieron leer las cookies. Inicia sesión de nuevo en Ajustes.',
     ERR_PLAYLIST_AUTH: 'No se pudo cargar la playlist. Revisa el enlace o inicia sesión en Ajustes.',
     ERR_YT_AUTH_REQUIRED: 'Inicia sesión en YouTube desde Ajustes (o actualiza tu sesión) para descargar este video.',
+    ERR_AUTH_REQUIRED: 'Este video es privado o requiere iniciar sesión en el sitio de origen.',
     ERR_YT_BLOCKED: 'YouTube bloqueó temporalmente la solicitud. Intenta de nuevo o inicia sesión en Ajustes.',
     ERR_RATE_LIMITED: 'Demasiadas solicitudes (429). Espera un momento e inténtalo de nuevo.',
     ERR_FORMAT_UNAVAILABLE: 'La calidad o formato seleccionado no está disponible para este video.',
@@ -55,6 +60,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'Este video no está disponible o fue eliminado.',
     ERR_NOT_FOUND: 'Página no encontrada (404). Verifica que el enlace sea válido.',
     ERR_FORBIDDEN: 'Acceso denegado (403). Inicia sesión en YouTube en Ajustes o actualiza yt-dlp.',
+    ERR_FORBIDDEN_GENERIC: 'Acceso denegado (403). Inténtalo de nuevo o actualiza yt-dlp en Ajustes.',
     ERR_UNSUPPORTED_URL: 'Este enlace no es compatible.',
     ERR_UNREACHABLE_URL: 'No se pudo acceder a este enlace. Verifica que sea válido.',
     ERR_DISK_FULL: 'No hay suficiente espacio de almacenamiento en tu dispositivo.',
@@ -68,6 +74,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'Não foi possível ler os cookies. Faça login novamente em Configurações.',
     ERR_PLAYLIST_AUTH: 'Não foi possível carregar a playlist. Verifique o link ou faça login em Configurações.',
     ERR_YT_AUTH_REQUIRED: 'Faça login no YouTube em Configurações (ou atualize o login) para baixar este vídeo.',
+    ERR_AUTH_REQUIRED: 'Este vídeo é privado ou exige autenticação no site de origem.',
     ERR_YT_BLOCKED: 'O YouTube bloqueou temporariamente a solicitação. Tente novamente ou faça login em Configurações.',
     ERR_RATE_LIMITED: 'Muitas solicitações (429). Aguarde um momento e tente novamente.',
     ERR_FORMAT_UNAVAILABLE: 'A qualidade ou formato selecionado não está disponível para este vídeo.',
@@ -75,6 +82,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'Este vídeo está indisponível ou foi removido.',
     ERR_NOT_FOUND: 'Página não encontrada (404). Verifique se o link é válido.',
     ERR_FORBIDDEN: 'Acesso negado (403). Entre no YouTube em Configurações ou atualize o yt-dlp.',
+    ERR_FORBIDDEN_GENERIC: 'Acesso negado (403). Tente novamente ou atualize o yt-dlp em Configurações.',
     ERR_UNSUPPORTED_URL: 'Este link não é suportado.',
     ERR_UNREACHABLE_URL: 'Não foi possível acessar este link. Verifique se a URL é válida.',
     ERR_DISK_FULL: 'Espaço de armazenamento insuficiente no dispositivo.',
@@ -88,6 +96,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'Impossible de lire les cookies. Reconnectez-vous dans Paramètres.',
     ERR_PLAYLIST_AUTH: 'Impossible de charger la playlist. Vérifiez le lien ou connectez-vous dans Paramètres.',
     ERR_YT_AUTH_REQUIRED: 'Connectez-vous à YouTube dans Paramètres (ou actualisez la session) pour télécharger cette vidéo.',
+    ERR_AUTH_REQUIRED: 'Cette vidéo est privée ou nécessite une connexion sur le site source.',
     ERR_YT_BLOCKED: 'YouTube a temporairement bloqué cette requête. Réessayez ou connectez-vous dans Paramètres.',
     ERR_RATE_LIMITED: 'Trop de requêtes (429). Patientez un instant et réessayez.',
     ERR_FORMAT_UNAVAILABLE: 'La qualité ou le format sélectionné est indisponible pour cette vidéo.',
@@ -95,6 +104,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'Cette vidéo est indisponible ou a été supprimée.',
     ERR_NOT_FOUND: 'Page introuvable (404). Vérifiez que le lien est valide.',
     ERR_FORBIDDEN: 'Accès refusé (403). Connectez-vous à YouTube dans Paramètres ou mettez à jour yt-dlp.',
+    ERR_FORBIDDEN_GENERIC: 'Accès refusé (403). Réessayez ou mettez à jour yt-dlp dans Paramètres.',
     ERR_UNSUPPORTED_URL: 'Ce lien n’est pas pris en charge.',
     ERR_UNREACHABLE_URL: 'Impossible d’ouvrir ce lien. Vérifiez que l’URL est valide.',
     ERR_DISK_FULL: 'Espace de stockage insuffisant sur votre appareil.',
@@ -108,6 +118,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'Cookie を読み取れませんでした。設定から再ログインしてください。',
     ERR_PLAYLIST_AUTH: 'プレイリストを読み込めませんでした。リンクを確認するか設定からログインしてください。',
     ERR_YT_AUTH_REQUIRED: 'この動画をダウンロードするには、設定から YouTube にログイン（または更新）してください。',
+    ERR_AUTH_REQUIRED: 'この動画は非公開または元のサイトでの認証が必要です。',
     ERR_YT_BLOCKED: 'YouTube がリクエストを一時的にブロックしました。再試行するか設定からログインしてください。',
     ERR_RATE_LIMITED: 'リクエストが多すぎます（429）。しばらく待ってから再試行してください。',
     ERR_FORMAT_UNAVAILABLE: '選択した画質または形式はこの動画では利用できません。',
@@ -115,6 +126,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'この動画は利用できないか削除されています。',
     ERR_NOT_FOUND: 'ページが見つかりません（404）。リンクを確認してください。',
     ERR_FORBIDDEN: 'アクセスが拒否されました（403）。設定から YouTube にログインするか yt-dlp を更新してください。',
+    ERR_FORBIDDEN_GENERIC: 'アクセスが拒否されました（403）。再試行するか設定から yt-dlp を更新してください。',
     ERR_UNSUPPORTED_URL: 'このリンクには対応していません。',
     ERR_UNREACHABLE_URL: 'このリンクにアクセスできませんでした。URL を確認してください。',
     ERR_DISK_FULL: 'デバイスの空き容量が不足しています。',
@@ -128,6 +140,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: '쿠키를 읽을 수 없습니다. 설정에서 다시 로그인하세요.',
     ERR_PLAYLIST_AUTH: '재생목록을 불러올 수 없습니다. 링크를 확인하거나 설정에서 로그인하세요.',
     ERR_YT_AUTH_REQUIRED: '이 동영상을 다운로드하려면 설정에서 YouTube에 로그인(또는 새로고침)하세요.',
+    ERR_AUTH_REQUIRED: '이 동영상은 비공개이거나 원본 사이트의 로그인이 필요합니다.',
     ERR_YT_BLOCKED: 'YouTube가 요청을 일시적으로 차단했습니다. 다시 시도하거나 설정에서 로그인하세요.',
     ERR_RATE_LIMITED: '요청이 너무 많습니다(429). 잠시 후 다시 시도하세요.',
     ERR_FORMAT_UNAVAILABLE: '선택한 화질이나 형식은 이 동영상에서 사용할 수 없습니다.',
@@ -135,6 +148,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: '이 동영상은 사용할 수 없거나 삭제되었습니다.',
     ERR_NOT_FOUND: '페이지를 찾을 수 없습니다(404). 링크가 올바른지 확인하세요.',
     ERR_FORBIDDEN: '접근이 거부되었습니다(403). 설정에서 YouTube에 로그인하거나 yt-dlp를 업데이트하세요.',
+    ERR_FORBIDDEN_GENERIC: '접근이 거부되었습니다(403). 다시 시도하거나 설정에서 yt-dlp를 업데이트하세요.',
     ERR_UNSUPPORTED_URL: '지원하지 않는 링크입니다.',
     ERR_UNREACHABLE_URL: '링크에 접근할 수 없습니다. URL이 올바른지 확인하세요.',
     ERR_DISK_FULL: '기기의 저장 공간이 부족합니다.',
@@ -148,6 +162,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: '无法读取 Cookie。请在设置中重新登录。',
     ERR_PLAYLIST_AUTH: '无法加载播放列表。请检查链接或在设置中登录。',
     ERR_YT_AUTH_REQUIRED: '请在设置中登录 YouTube（或刷新登录）后再下载此视频。',
+    ERR_AUTH_REQUIRED: '此视频为私密视频或需要在原网站登录。',
     ERR_YT_BLOCKED: 'YouTube 暂时拦截了此请求。请重试或在设置中登录。',
     ERR_RATE_LIMITED: '请求过于频繁 (429)。请稍后再试。',
     ERR_FORMAT_UNAVAILABLE: '此视频不支持所选画质或格式。',
@@ -155,6 +170,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: '此视频不可用或已被删除。',
     ERR_NOT_FOUND: '未找到页面 (404)。请检查链接是否有效。',
     ERR_FORBIDDEN: '访问被拒绝 (403)。请在设置中登录 YouTube 或更新 yt-dlp。',
+    ERR_FORBIDDEN_GENERIC: '访问被拒绝 (403)。请重试或在设置中更新 yt-dlp。',
     ERR_UNSUPPORTED_URL: '不支持此链接。',
     ERR_UNREACHABLE_URL: '无法访问此链接。请检查网址是否正确。',
     ERR_DISK_FULL: '设备存储空间不足。',
@@ -168,6 +184,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'कुकीज़ पढ़ी नहीं जा सकीं। सेटिंग्स में फिर से साइन इन करें।',
     ERR_PLAYLIST_AUTH: 'प्लेलिस्ट लोड नहीं हो सकी। लिंक जांचें या सेटिंग्स में साइन इन करें।',
     ERR_YT_AUTH_REQUIRED: 'इस वीडियो को डाउनलोड करने के लिए सेटिंग्स में YouTube से साइन इन (या रीफ़्रेश) करें।',
+    ERR_AUTH_REQUIRED: 'यह वीडियो निजी है या स्रोत साइट पर लॉगिन की आवश्यकता है।',
     ERR_YT_BLOCKED: 'YouTube ने इस अनुरोध को अस्थायी रूप से ब्लॉक किया है। फिर प्रयास करें या सेटिंग्स में साइन इन करें।',
     ERR_RATE_LIMITED: 'बहुत अधिक अनुरोध (429)। थोड़ी देर बाद पुनः प्रयास करें।',
     ERR_FORMAT_UNAVAILABLE: 'चुनी गई गुणवत्ता या प्रारूप इस वीडियो के लिए उपलब्ध नहीं है।',
@@ -175,6 +192,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'यह वीडियो उपलब्ध नहीं है या हटा दिया गया है।',
     ERR_NOT_FOUND: 'पेज नहीं मिला (404)। लिंक की जांच करें।',
     ERR_FORBIDDEN: 'पहुंच अस्वीकृत (403)। सेटिंग्स में YouTube साइन इन करें या yt-dlp अपडेट करें।',
+    ERR_FORBIDDEN_GENERIC: 'पहुंच अस्वीकृत (403)। कृपया पुनः प्रयास करें या सेटिंग्स में yt-dlp अपडेट करें।',
     ERR_UNSUPPORTED_URL: 'यह लिंक समर्थित नहीं है।',
     ERR_UNREACHABLE_URL: 'इस लिंक तक नहीं पहुंचा जा सका। URL की जांच करें।',
     ERR_DISK_FULL: 'डिवाइस में पर्याप्त स्टोरेज स्थान नहीं है।',
@@ -188,6 +206,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_COOKIE_LOCKED: 'تعذر قراءة ملفات تعريف الارتباط. سجل الدخول مجدداً من الإعدادات.',
     ERR_PLAYLIST_AUTH: 'تعذر تحميل قائمة التشغيل. تحقق من الرابط أو سجل الدخول من الإعدادات.',
     ERR_YT_AUTH_REQUIRED: 'سجل الدخول إلى YouTube من الإعدادات (أو حدّث الجلسة) لتنزيل هذا الفيديو.',
+    ERR_AUTH_REQUIRED: 'هذا الفيديو خاص أو يتطلب تسجيل الدخول في الموقع المصدر.',
     ERR_YT_BLOCKED: 'حظر YouTube هذا الطلب مؤقتاً. حاول مجدداً أو سجل الدخول من الإعدادات.',
     ERR_RATE_LIMITED: 'طلبات كثيرة جداً (429). انتظر لحظة وحاول مجدداً.',
     ERR_FORMAT_UNAVAILABLE: 'الجودة أو الصيغة المحددة غير متوفرة لهذا الفيديو.',
@@ -195,6 +214,7 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
     ERR_VIDEO_UNAVAILABLE: 'هذا الفيديو غير متاح أو تمت إزالته.',
     ERR_NOT_FOUND: 'الصفحة غير موجودة (404). تحقق من صحة الرابط.',
     ERR_FORBIDDEN: 'تم رفض الوصول (403). سجل الدخول إلى YouTube في الإعدادات أو حدّث yt-dlp.',
+    ERR_FORBIDDEN_GENERIC: 'تم رفض الوصول (403). حاول مجدداً أو حدّث yt-dlp من الإعدادات.',
     ERR_UNSUPPORTED_URL: 'هذا الرابط غير مدعوم.',
     ERR_UNREACHABLE_URL: 'تعذر الوصول إلى هذا الرابط. تحقق من صحته.',
     ERR_DISK_FULL: 'لا توجد مساحة تخزين كافية على جهازك.',
@@ -205,18 +225,55 @@ const ERROR_MESSAGES: Record<Language, Record<AppErrorCode, string>> = {
 
 const KNOWN_CODES = new Set<string>(Object.keys(ERROR_MESSAGES.en));
 
-export function classifyAppError(raw: string): AppErrorCode | null {
+const YOUTUBE_HOST_RE = /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com)$/i;
+const NON_YOUTUBE_EXTRACTOR_RE =
+  /\b(?:tiktok|instagram|twitter|x\.com|facebook|fb\.watch|reddit|vimeo|twitch|soundcloud|bilibili|dailymotion|pinterest|threads\.net|bsky\.app)\b/i;
+
+export function isYouTubeUrl(url?: string): boolean {
+  if (!url || !url.trim()) return false;
+  try {
+    const host = new URL(url.trim()).hostname.toLowerCase();
+    return YOUTUBE_HOST_RE.test(host);
+  } catch {
+    return /youtu\.be|youtube\.com/i.test(url);
+  }
+}
+
+function isNonYouTubeContext(rawLower: string, sourceUrl?: string): boolean {
+  if (sourceUrl && sourceUrl.trim()) {
+    return !isYouTubeUrl(sourceUrl);
+  }
+  if (rawLower.includes('youtube') || rawLower.includes('youtu.be')) {
+    return false;
+  }
+  return NON_YOUTUBE_EXTRACTOR_RE.test(rawLower);
+}
+
+export function classifyAppError(raw: string, sourceUrl?: string): AppErrorCode | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  const nonYouTube = isNonYouTubeContext(lower, sourceUrl);
+
   if (KNOWN_CODES.has(trimmed)) {
-    return trimmed as AppErrorCode;
+    const code = trimmed as AppErrorCode;
+    if (nonYouTube) {
+      if (code === 'ERR_FORBIDDEN') return 'ERR_FORBIDDEN_GENERIC';
+      if (code === 'ERR_YT_AUTH_REQUIRED') return 'ERR_AUTH_REQUIRED';
+      if (code === 'ERR_YT_BLOCKED') return 'ERR_GENERIC_DOWNLOAD';
+    }
+    return code;
   }
   const prefixed = /^(ERR_[A-Z0-9_]+)/.exec(trimmed);
   if (prefixed && KNOWN_CODES.has(prefixed[1])) {
-    return prefixed[1] as AppErrorCode;
+    const code = prefixed[1] as AppErrorCode;
+    if (nonYouTube) {
+      if (code === 'ERR_FORBIDDEN') return 'ERR_FORBIDDEN_GENERIC';
+      if (code === 'ERR_YT_AUTH_REQUIRED') return 'ERR_AUTH_REQUIRED';
+      if (code === 'ERR_YT_BLOCKED') return 'ERR_GENERIC_DOWNLOAD';
+    }
+    return code;
   }
-
-  const lower = trimmed.toLowerCase();
 
   if (
     lower.includes('no internet') ||
@@ -259,14 +316,14 @@ export function classifyAppError(raw: string): AppErrorCode | null {
     lower.includes('sign in to youtube') ||
     lower.includes('login required')
   ) {
-    return 'ERR_YT_AUTH_REQUIRED';
+    return nonYouTube ? 'ERR_AUTH_REQUIRED' : 'ERR_YT_AUTH_REQUIRED';
   }
   if (
     lower.includes('needs to be reloaded') ||
     lower.includes('failed to extract any player response') ||
     lower.includes('youtube blocked')
   ) {
-    return 'ERR_YT_BLOCKED';
+    return nonYouTube ? 'ERR_GENERIC_DOWNLOAD' : 'ERR_YT_BLOCKED';
   }
   if (lower.includes('429') || lower.includes('too many requests') || lower.includes('rate limited')) {
     return 'ERR_RATE_LIMITED';
@@ -284,7 +341,7 @@ export function classifyAppError(raw: string): AppErrorCode | null {
     return 'ERR_NOT_FOUND';
   }
   if (lower.includes('403') || lower.includes('forbidden') || lower.includes('access denied')) {
-    return 'ERR_FORBIDDEN';
+    return nonYouTube ? 'ERR_FORBIDDEN_GENERIC' : 'ERR_FORBIDDEN';
   }
   if (lower.includes('unsupported url') || lower.includes('url is not supported')) {
     return 'ERR_UNSUPPORTED_URL';
@@ -321,7 +378,8 @@ const RAW_INTERNAL_TRACE_RE =
 export function localizeAppError(
   raw: unknown,
   language: Language = 'en',
-  fallbackCode: AppErrorCode = 'ERR_GENERIC_DOWNLOAD'
+  fallbackCode: AppErrorCode = 'ERR_GENERIC_DOWNLOAD',
+  sourceUrl?: string
 ): string {
   const dict = ERROR_MESSAGES[language] || ERROR_MESSAGES.en;
   const text =
@@ -333,7 +391,7 @@ export function localizeAppError(
 
   if (!text) return dict[fallbackCode];
 
-  const code = classifyAppError(text);
+  const code = classifyAppError(text, sourceUrl);
   if (code) return dict[code];
 
   // Never leak raw Python/Java/Rust stack traces or internal engine errors

@@ -83,7 +83,7 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
 }) => {
   const { language, t } = useLanguage();
   return (
-    <div className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
+    <div data-walkthrough="queue-task" className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
       <div className="flex items-center gap-3.5 flex-1 min-w-0">
         {task.thumbnail ? (
           <img
@@ -143,7 +143,11 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
                 <AlertCircle className="w-3 h-3 flex-shrink-0" />
                 <TitleTooltip
                   as="span"
-                  text={task.error ? localizeAppError(task.error, language) : t.queue.downloadErrorFallback}
+                  text={
+                    task.error
+                      ? localizeAppError(task.error, language, 'ERR_GENERIC_DOWNLOAD', task.url)
+                      : t.queue.downloadErrorFallback
+                  }
                   className="truncate"
                 />
               </span>

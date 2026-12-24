@@ -445,6 +445,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       const scanned = files || [];
       hasScannedRef.current = true;
       setLocalFiles(scanned);
+      try {
+        localStorage.setItem(STORAGE_KEYS.libraryHasMedia, scanned.length > 0 ? '1' : '0');
+      } catch {
+        // ignore
+      }
 
       // Prune stale scopes and removed file keys from lyricsBatchCache
       const validFolderKeys = new Set<string>();
@@ -1583,7 +1588,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <>
           {bulkActionBar}
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {visibleList.map((item) => {
+            {visibleList.map((item, idx) => {
               const fileKey = item.filePath ? normalizeMediaPathKey(item.filePath) : '';
               const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
               const isCollapsing = Boolean(fileKey) && collapsingKeys.has(fileKey);
@@ -1592,6 +1597,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div
                   key={item.id}
                   data-grid-card={fileKey || item.id}
+                  data-walkthrough={idx === 0 ? 'library-item' : undefined}
                   ref={(el) => {
                     const refKey = fileKey || item.id;
                     if (el) gridNodeRefs.current.set(refKey, el);
@@ -1765,8 +1771,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return (
       <>
         {bulkActionBar}
-        <div className="space-y-2">
-          {visibleList.map((item) => {
+        <div className="-mx-4 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+          {visibleList.map((item, idx) => {
             const fileKey = item.filePath ? normalizeMediaPathKey(item.filePath) : '';
             const rowKey = fileKey || item.id;
             const popoverOpen = Boolean(fileKey) && openPopoverItemKey === fileKey;
@@ -1829,6 +1835,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 onHorizontalSwipeStart={cancelMediaLongPress}
               >
                 <div
+                  data-walkthrough={idx === 0 ? 'library-item' : undefined}
                   onTouchStart={fileKey ? (e) => startMediaLongPress(fileKey, e) : undefined}
                   onTouchMove={fileKey ? moveMediaLongPress : undefined}
                   onTouchEnd={cancelMediaLongPress}
@@ -1858,9 +1865,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         }
                       : {})
                   }}
-                  className={`ws-panel p-3 flex items-center justify-between gap-3 relative ${
+                  className={`w-full px-4 py-3 bg-[var(--bg-app)] flex items-center justify-between gap-3 relative ${
                     isSelectMode && fileKey ? 'cursor-pointer' : ''
-                  } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
+                  } ${isSelected ? 'bg-rose-500/[0.12]' : ''}`}
                 >
               <div className="flex items-center gap-3 min-w-0">
                 {isSelectMode && fileKey && (
@@ -1958,12 +1965,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const hideTopBar = topBarHidden && !sortMenuOpen;
 
   return (
-    <div ref={rootRef} className="max-w-5xl mx-auto py-4 px-2 space-y-5 pb-20">
+    <div ref={rootRef} className="max-w-5xl mx-auto space-y-4 pb-20">
       {/* Pull-to-refresh indicator (driven directly via refs on touchmove to avoid 60fps React re-renders) */}
       <div
         ref={pullContainerRef}
         aria-hidden={!isScanning}
-        className="flex items-center justify-center overflow-hidden transition-[height,opacity] duration-200 ease-out -mt-2 -mb-2"
+        className="flex items-center justify-center overflow-hidden transition-[height,opacity] duration-200 ease-out -mt-3"
         style={{
           height: isScanning ? '34px' : '0px',
           opacity: isScanning ? 1 : 0,
@@ -1983,9 +1990,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </div>
 
-      {/* Barra superior (compacta en 2 líneas) */}
+      {/* Barra superior (compacta en 2 líneas, ancho completo sin tarjeta) */}
       <div
-        className={`ws-panel p-2.5 flex flex-col gap-2 sticky top-0 z-20 transition-[transform,opacity,background-color] duration-300 ease-out will-change-transform ${
+        data-walkthrough="library-bar"
+        className={`!mt-0 -mx-4 px-4 py-2.5 bg-[var(--bg-app)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] flex flex-col gap-2 sticky -top-3 z-20 transition-[transform,opacity,background-color] duration-300 ease-out will-change-transform ${
           hideTopBar
             ? '-translate-y-[120%] opacity-0 pointer-events-none'
             : `translate-y-0 opacity-100 ${isScrolled ? 'shadow-xl' : ''}`
@@ -2513,9 +2521,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="space-y-2" aria-hidden="true">
+              <div className="-mx-4 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]" aria-hidden="true">
                 {Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="ws-panel p-3 flex items-center justify-between gap-3">
+                  <div key={idx} className="w-full px-4 py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       <div className="w-16 h-10 rounded-[7px] skeleton-box flex-shrink-0" />
                       <div className="space-y-1.5 flex-1">
@@ -2723,7 +2731,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             () => void executeBulkDeleteFolders()
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {playlistGroups.map((group) => {
+            {playlistGroups.map((group, idx) => {
               const isSelectable = !group.isSingle && Boolean(group.folderPath);
               const isCollapsing = collapsingKeys.has(group.key);
               const isSelected = isSelectable && selectedGroupKeys.has(group.key);
@@ -2731,6 +2739,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div
                   key={group.key}
                   data-grid-card={group.key}
+                  data-walkthrough={idx === 0 ? 'library-item' : undefined}
                   ref={(el) => {
                     if (el) gridNodeRefs.current.set(group.key, el);
                     else gridNodeRefs.current.delete(group.key);
@@ -2890,14 +2899,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             setSelectedGroupKeys,
             () => void executeBulkDeleteFolders()
           )}
-          <div className="space-y-2">
-            {playlistGroups.map((group) => {
+          <div className="-mx-4 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+            {playlistGroups.map((group, idx) => {
               const isSelectable = !group.isSingle && Boolean(group.folderPath);
               const isCollapsing = collapsingKeys.has(group.key);
               const isSelected = isSelectable && selectedGroupKeys.has(group.key);
               const groupRowKey = `group:${group.key}`;
               const rowCard = (
                 <div
+                  data-walkthrough={idx === 0 ? 'library-item' : undefined}
                   onTouchStart={
                     isSelectable
                       ? (e) =>
@@ -2934,9 +2944,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           containIntrinsicSize: 'auto 72px'
                         })
                   }}
-                  className={`ws-panel p-3 flex items-center justify-between gap-3 ${
+                  className={`w-full px-4 py-3 bg-[var(--bg-app)] flex items-center justify-between gap-3 ${
                     isSelectMode && isSelectable ? 'cursor-pointer' : ''
-                  } ${isSelected ? 'ring-2 ring-rose-500/80 bg-rose-500/[0.06]' : ''}`}
+                  } ${isSelected ? 'bg-rose-500/[0.12]' : ''}`}
                 >
                   <div
                     onClick={(e) => {

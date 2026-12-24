@@ -1,8 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { m } from 'motion/react';
-import { LogIn, X } from 'lucide-react';
-import { ModalSheet } from '../shared/ui/ModalSheet';
 import { usePrefersReducedMotion } from '../shared/hooks/usePrefersReducedMotion';
+import {
+  getWalkthroughStepTab,
+  WALKTHROUGH_SAMPLE_URL,
+  WALKTHROUGH_STEPS,
+  WelcomeWalkthrough,
+} from '../features/onboarding/ui/WelcomeWalkthrough';
 import { ToastStack, ToastItem } from '../shared/ui/ToastStack';
 import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
@@ -23,7 +27,16 @@ import { LanguageProvider } from './providers/LanguageContext';
 import { getLoadedTranslation, loadTranslation, normalizeLanguage } from '../shared/i18n/translations';
 import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
 import { localizeAppError } from '../shared/lib/errorMessages';
-import { normalizeThemeMode, resolveTheme, ResolvedTheme, ThemeMode } from '../shared/lib/theme';
+import {
+  buildCustomThemeCssVars,
+  CUSTOM_THEME_VAR_KEYS,
+  isLightHexColor,
+  normalizeThemeMode,
+  resolveTheme,
+  ResolvedTheme,
+  sanitizeCustomTheme,
+  ThemeMode,
+} from '../shared/lib/theme';
 import { joinDownloadPath } from '../features/analyzer/domain/playlist';
 import { deriveFallbackTitleFromUrl } from '../features/analyzer/domain/batchUrls';
 import { movePendingTaskStep, movePendingTaskToTop } from '../features/queue/domain/queueOrder';
@@ -67,6 +80,29 @@ const QUEUE_STORAGE_KEY = STORAGE_KEYS.queueTasks;
 const RECENT_URLS_KEY = STORAGE_KEYS.recentUrls;
 const MINIMIZED_PLAYER_KEY = STORAGE_KEYS.minimizedPlayer;
 const YOUTUBE_WELCOME_SEEN_KEY = STORAGE_KEYS.youtubeWelcomeSeen;
+const WALKTHROUGH_SEEN_KEY = STORAGE_KEYS.walkthroughSeen;
+const HAS_OPENED_APP_KEY = STORAGE_KEYS.hasOpenedApp;
+const LIBRARY_HAS_MEDIA_KEY = STORAGE_KEYS.libraryHasMedia;
+
+function readInitialAppOpenedFlag(): boolean {
+  try {
+    return (
+      localStorage.getItem(HAS_OPENED_APP_KEY) === '1' ||
+      localStorage.getItem(YOUTUBE_WELCOME_SEEN_KEY) === '1' ||
+      localStorage.getItem(SETTINGS_STORAGE_KEY) !== null
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readCachedLibraryHasMedia(): boolean {
+  try {
+    return localStorage.getItem(LIBRARY_HAS_MEDIA_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 interface PlaybackSessionState {
   task: DownloadTask;
@@ -200,7 +236,7 @@ function loadRecentUrls(): string[] {
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
-  language: 'es',
+  language: 'en',
   downloadPath: '',
   serverUrl: DEFAULT_SERVER_URL,
   maxConcurrentDownloads: 5,
@@ -213,7 +249,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   wifiOnlyDownloads: false,
 };
 
-const THEME_META_COLOR: Record<ResolvedTheme, string> = {
+const THEME_META_COLOR: Record<Exclude<ResolvedTheme, 'custom'>, string> = {
   light: '#f8fafc',
   icecream: '#fdf6f0',
   dark: '#0f111a',
@@ -224,7 +260,13 @@ const THEME_META_COLOR: Record<ResolvedTheme, string> = {
 };
 
 export const MobileApp: React.FC = () => {
-  const [currentTab, setCurrentTab] = useState<ActiveTab>('analyzer');
+  const wasOpenedBeforeRef = useRef<boolean>(readInitialAppOpenedFlag());
+  const userNavigatedRef = useRef<boolean>(false);
+  const [currentTab, setCurrentTab] = useState<ActiveTab>(() =>
+    wasOpenedBeforeRef.current && readCachedLibraryHasMedia() ? 'library' : 'analyzer'
+  );
+  const currentTabRef = useRef<ActiveTab>(currentTab);
+  currentTabRef.current = currentTab;
   const lastBackExitRef = useRef<number>(0);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -236,7 +278,15 @@ export const MobileApp: React.FC = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatusInfo | undefined>(undefined);
   const [storageGranted, setStorageGranted] = useState(true);
-  const [showYoutubeWelcome, setShowYoutubeWelcome] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughStep, setWalkthroughStep] = useState(0);
+  const [walkthroughLoadError, setWalkthroughLoadError] = useState(false);
+  const walkthroughOpenRef = useRef(false);
+  walkthroughOpenRef.current = walkthroughOpen;
+  const walkthroughStepRef = useRef(0);
+  walkthroughStepRef.current = walkthroughStep;
+  const walkthroughTaskIdRef = useRef<string | null>(null);
+  const [youtubeSignedIn, setYoutubeSignedIn] = useState(false);
   const [signingInWelcomeYt, setSigningInWelcomeYt] = useState(false);
 
   // Persistent selections
@@ -286,6 +336,7 @@ export const MobileApp: React.FC = () => {
     void loadTranslation(activeLanguage);
   }, [activeLanguage]);
   const activeThemeMode: ThemeMode = normalizeThemeMode(settings.theme);
+  const customTheme = useMemo(() => sanitizeCustomTheme(settings.customTheme), [settings.customTheme]);
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -325,8 +376,16 @@ export const MobileApp: React.FC = () => {
       'theme-oled',
       'theme-midnight',
       'theme-forest',
-      'theme-amethyst'
+      'theme-amethyst',
+      'theme-custom'
     );
+    for (const key of CUSTOM_THEME_VAR_KEYS) {
+      document.body.style.removeProperty(key);
+    }
+
+    let isLightTheme = resolvedTheme === 'light' || resolvedTheme === 'icecream';
+    let metaColor = THEME_META_COLOR[resolvedTheme as Exclude<ResolvedTheme, 'custom'>] || '#0f111a';
+
     if (resolvedTheme === 'light') {
       document.body.classList.add('light-theme');
     } else if (resolvedTheme === 'icecream') {
@@ -339,14 +398,31 @@ export const MobileApp: React.FC = () => {
       document.body.classList.add('theme-forest');
     } else if (resolvedTheme === 'amethyst') {
       document.body.classList.add('theme-amethyst');
+    } else if (resolvedTheme === 'custom') {
+      const customIsLight = isLightHexColor(customTheme.bgApp);
+      isLightTheme = customIsLight;
+      metaColor = customTheme.bgApp;
+      document.body.classList.add('theme-custom');
+      if (customIsLight) {
+        document.body.classList.add('light-theme');
+      }
+      const vars = buildCustomThemeCssVars(customTheme);
+      for (const [k, v] of Object.entries(vars)) {
+        document.body.style.setProperty(k, v);
+      }
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', THEME_META_COLOR[resolvedTheme] || '#0f111a');
+      metaTheme.setAttribute('content', metaColor);
     }
-    const isLightTheme = resolvedTheme === 'light' || resolvedTheme === 'icecream';
     PlatformService.setStatusBarStyle(isLightTheme);
-  }, [resolvedTheme]);
+  }, [
+    resolvedTheme,
+    customTheme.bgApp,
+    customTheme.bgSurface,
+    customTheme.textPrimary,
+    customTheme.accent,
+  ]);
 
   const flushPersistedQueue = useCallback(() => {
     if (queuePersistTimerRef.current !== null) {
@@ -498,6 +574,49 @@ export const MobileApp: React.FC = () => {
       .catch(() => {});
   }, []);
 
+  // Mark app as opened and, for returning users, open directly on Library when media exists
+  useEffect(() => {
+    try {
+      localStorage.setItem(HAS_OPENED_APP_KEY, '1');
+    } catch {
+      // ignore
+    }
+    if (!wasOpenedBeforeRef.current) return;
+
+    let cancelled = false;
+    const scanPromise =
+      PlatformService.getPlatform() === 'tauri'
+        ? PlatformService.scanAndroidLibrary(
+            settingsRef.current.publicStorage ?? true,
+            settingsRef.current.downloadPath
+          )
+        : settingsRef.current.downloadPath
+          ? PlatformService.getLocalLibrary(settingsRef.current.downloadPath)
+          : Promise.resolve([]);
+
+    scanPromise
+      .then((files) => {
+        if (cancelled) return;
+        const hasMedia = Array.isArray(files) && files.length > 0;
+        try {
+          localStorage.setItem(LIBRARY_HAS_MEDIA_KEY, hasMedia ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        if (userNavigatedRef.current) return;
+        if (hasMedia && currentTabRef.current !== 'library') {
+          setCurrentTab('library');
+        } else if (!hasMedia && currentTabRef.current === 'library') {
+          setCurrentTab('analyzer');
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Init default dir, storage permissions, engine status, and YouTube cookies
   useEffect(() => {
     refreshEngineStatus();
@@ -527,15 +646,19 @@ export const MobileApp: React.FC = () => {
 
     PlatformService.getYoutubeCookieStatus()
       .then((st) => {
+        setYoutubeSignedIn(Boolean(st.signedIn));
         if (st.signedIn && st.cookiesFile) {
           if (!settingsRef.current.cookiesFile) {
             handleSaveSettings({ ...settingsRef.current, cookiesFile: st.cookiesFile });
           }
-          return;
         }
         try {
-          if (localStorage.getItem(YOUTUBE_WELCOME_SEEN_KEY) !== '1') {
-            setShowYoutubeWelcome(true);
+          const seen =
+            localStorage.getItem(WALKTHROUGH_SEEN_KEY) === '1' ||
+            localStorage.getItem(YOUTUBE_WELCOME_SEEN_KEY) === '1';
+          if (!seen) {
+            setWalkthroughStep(0);
+            setWalkthroughOpen(true);
           }
         } catch {
           // ignore
@@ -546,26 +669,36 @@ export const MobileApp: React.FC = () => {
     return () => unsubEngine();
   }, [refreshEngineStatus, handleSaveSettings]);
 
-  const dismissYoutubeWelcome = useCallback(() => {
-    setShowYoutubeWelcome(false);
+  const dismissWalkthrough = useCallback(() => {
+    setWalkthroughOpen(false);
     try {
+      localStorage.setItem(WALKTHROUGH_SEEN_KEY, '1');
       localStorage.setItem(YOUTUBE_WELCOME_SEEN_KEY, '1');
     } catch {
       // ignore
     }
   }, []);
 
+  const startWalkthrough = useCallback(() => {
+    PlatformService.getYoutubeCookieStatus()
+      .then((st) => setYoutubeSignedIn(Boolean(st.signedIn)))
+      .catch(() => {});
+    walkthroughTaskIdRef.current = null;
+    setWalkthroughLoadError(false);
+    setWalkthroughStep(0);
+    setWalkthroughOpen(true);
+  }, []);
+
   useEffect(() => {
-    if (!showYoutubeWelcome) return;
-    const onCloseModal = () => dismissYoutubeWelcome();
+    if (!walkthroughOpen) return;
+    const onCloseModal = () => dismissWalkthrough();
     window.addEventListener('downplay:close-modal', onCloseModal);
     return () => window.removeEventListener('downplay:close-modal', onCloseModal);
-  }, [showYoutubeWelcome, dismissYoutubeWelcome]);
+  }, [walkthroughOpen, dismissWalkthrough]);
 
   const handleWelcomeYoutubeSignIn = useCallback(async () => {
     if (signingInWelcomeYt) return;
     setSigningInWelcomeYt(true);
-    dismissYoutubeWelcome();
     const ms = MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en;
     try {
       const res = await PlatformService.openLoginBrowser(
@@ -573,6 +706,7 @@ export const MobileApp: React.FC = () => {
         'https://accounts.google.com/ServiceLogin?service=youtube'
       );
       if (res.success && res.cookiesFile) {
+        setYoutubeSignedIn(true);
         handleSaveSettings({ ...settingsRef.current, cookiesFile: res.cookiesFile });
         showToast(ms.youtubeCookiesSaved, 'success');
       } else if (!res.cancelled) {
@@ -586,10 +720,11 @@ export const MobileApp: React.FC = () => {
     } finally {
       setSigningInWelcomeYt(false);
     }
-  }, [signingInWelcomeYt, dismissYoutubeWelcome, activeLanguage, handleSaveSettings, showToast]);
+  }, [signingInWelcomeYt, activeLanguage, handleSaveSettings, showToast]);
 
   const navigateToTab = useCallback(
     (next: ActiveTab) => {
+      userNavigatedRef.current = true;
       if (next === currentTab) return;
       setCurrentTab(next);
       setFilterQuery('');
@@ -644,9 +779,16 @@ export const MobileApp: React.FC = () => {
         setMetadata(info);
         setCustomTitle(info.title || '');
         setPersistedTrim({ enabled: false, startSec: 0, endSec: info.duration || 0, splitChapters: false });
+        setWalkthroughLoadError(false);
       } catch (e: unknown) {
         const raw = extractRawErrorMessage(e, '');
-        showToast(localizeAppError(raw, activeLanguage), 'error');
+        if (
+          walkthroughOpenRef.current &&
+          WALKTHROUGH_STEPS[walkthroughStepRef.current] === 'analyzer-load'
+        ) {
+          setWalkthroughLoadError(true);
+        }
+        showToast(localizeAppError(raw, activeLanguage, 'ERR_GENERIC_DOWNLOAD', trimmed), 'error');
       } finally {
         setIsLoading(false);
       }
@@ -654,15 +796,64 @@ export const MobileApp: React.FC = () => {
     [activeLanguage, showToast]
   );
 
+  const handleLoadWalkthroughSample = useCallback(() => {
+    setWalkthroughLoadError(false);
+    setPersistedFormat('video');
+    setCurrentUrl(WALKTHROUGH_SAMPLE_URL);
+    void handleSearch(WALKTHROUGH_SAMPLE_URL, { noPlaylist: true });
+  }, [handleSearch]);
+
+  const handleWalkthroughStepChange = useCallback(
+    (nextIndex: number) => {
+      const clamped = Math.max(0, Math.min(WALKTHROUGH_STEPS.length - 1, nextIndex));
+      const nextStepId = WALKTHROUGH_STEPS[clamped];
+      setIsDrawerOpen(false);
+
+      if (nextStepId === 'analyzer-load') {
+        userNavigatedRef.current = true;
+        setCurrentTab('analyzer');
+        setFilterQuery('');
+        setPersistedFormat('video');
+        if (metadata && !metadata.isPlaylist) {
+          setWalkthroughStep(WALKTHROUGH_STEPS.indexOf('analyzer-format'));
+          return;
+        }
+        setWalkthroughStep(clamped);
+        handleLoadWalkthroughSample();
+        return;
+      }
+
+      setWalkthroughStep(clamped);
+      const targetTab = getWalkthroughStepTab(nextStepId);
+      if (targetTab) {
+        userNavigatedRef.current = true;
+        setCurrentTab(targetTab);
+        setFilterQuery('');
+      }
+    },
+    [metadata, handleLoadWalkthroughSample]
+  );
+
+  // Auto-advance from analyzer-load into the guided options showcase once sample metadata is ready
+  useEffect(() => {
+    if (!walkthroughOpen) return;
+    if (WALKTHROUGH_STEPS[walkthroughStep] !== 'analyzer-load') return;
+    if (!isLoading && metadata && !metadata.isPlaylist) {
+      setWalkthroughStep(WALKTHROUGH_STEPS.indexOf('analyzer-format'));
+    }
+  }, [walkthroughOpen, walkthroughStep, isLoading, metadata]);
+
   // Share-to-app listener (cold start + warm start)
   useEffect(() => {
     PlatformService.getInitialSharedUrl().then((url) => {
       if (url) {
+        userNavigatedRef.current = true;
         setCurrentTab('analyzer');
         handleSearch(url);
       }
     });
     return PlatformService.subscribeSharedUrl((url) => {
+      userNavigatedRef.current = true;
       setCurrentTab('analyzer');
       handleSearch(url);
     });
@@ -709,6 +900,11 @@ export const MobileApp: React.FC = () => {
         if (filePath && typeof isMusic === 'boolean') {
           saveMediaIsMusic(filePath, isMusic);
         }
+        try {
+          localStorage.setItem(LIBRARY_HAS_MEDIA_KEY, '1');
+        } catch {
+          // ignore
+        }
         const finished = tasksRef.current.find((t) => t.id === taskId);
         if (finished?.title) {
           lastFinishedTitleRef.current = finished.title;
@@ -725,7 +921,13 @@ export const MobileApp: React.FC = () => {
       onError: ({ taskId, error }) => {
         activeDownloadsRef.current.delete(taskId);
         emaTrackerRef.current.remove(taskId);
-        const localized = localizeAppError(error, activeLanguage);
+        const failedTask = tasksRef.current.find((t) => t.id === taskId);
+        const localized = localizeAppError(
+          error,
+          activeLanguage,
+          'ERR_GENERIC_DOWNLOAD',
+          failedTask?.url
+        );
         setTasks((prev) =>
           prev.map((t) =>
             t.id === taskId ? { ...t, status: 'error', error: error || localized, speed: undefined, eta: undefined, stage: undefined } : t
@@ -883,6 +1085,13 @@ export const MobileApp: React.FC = () => {
       setTasks((prev) => [task, ...prev]);
       setCurrentTab('queue');
       setFilterQuery('');
+      if (
+        walkthroughOpenRef.current &&
+        WALKTHROUGH_STEPS[walkthroughStepRef.current] === 'analyzer-download'
+      ) {
+        walkthroughTaskIdRef.current = task.id;
+        setWalkthroughStep(WALKTHROUGH_STEPS.indexOf('queue-wait'));
+      }
       showToast(getLoadedTranslation(activeLanguage).app.addedToQueue, 'success');
     },
     [activeLanguage, showToast]
@@ -970,6 +1179,23 @@ export const MobileApp: React.FC = () => {
     });
   }, []);
 
+  const finishWalkthrough = useCallback(() => {
+    dismissWalkthrough();
+    userNavigatedRef.current = true;
+    setCurrentTab('library');
+    setFilterQuery('');
+    const completed = tasksRef.current.filter((t) => t.status === 'completed' && Boolean(t.filePath));
+    const sampleTask =
+      (walkthroughTaskIdRef.current
+        ? completed.find((t) => t.id === walkthroughTaskIdRef.current)
+        : null) ??
+      completed.find((t) => t.url.includes('eHHQaoEW30Q') || t.url === WALKTHROUGH_SAMPLE_URL) ??
+      completed[0];
+    if (sampleTask) {
+      handlePlayMedia(sampleTask, completed);
+    }
+  }, [dismissWalkthrough, handlePlayMedia]);
+
   const navigatePlaybackTrack = useCallback(
     (direction: 1 | -1) => {
       setPlaybackSession((prev) => {
@@ -977,12 +1203,12 @@ export const MobileApp: React.FC = () => {
         if (direction === 1 && playbackForwardRef.current.length > 0) {
           const next = playbackForwardRef.current.pop()!;
           playbackHistoryRef.current.push(prev.task);
-          return { ...prev, task: next, streamNonce: Date.now() };
+          return { ...prev, task: next, streamNonce: Date.now(), autoPlay: true };
         }
         if (direction === -1 && playbackHistoryRef.current.length > 0) {
           const prevTask = playbackHistoryRef.current.pop()!;
           playbackForwardRef.current.push(prev.task);
-          return { ...prev, task: prevTask, streamNonce: Date.now() };
+          return { ...prev, task: prevTask, streamNonce: Date.now(), autoPlay: true };
         }
         let nextTask: DownloadTask | null = null;
         if (isShuffle && prev.playlist.length > 1) {
@@ -993,7 +1219,7 @@ export const MobileApp: React.FC = () => {
         }
         if (!nextTask) return prev;
         if (direction === 1) playbackHistoryRef.current.push(prev.task);
-        return { ...prev, task: nextTask, streamNonce: Date.now() };
+        return { ...prev, task: nextTask, streamNonce: Date.now(), autoPlay: true };
       });
     },
     [isShuffle]
@@ -1001,12 +1227,12 @@ export const MobileApp: React.FC = () => {
 
   const handleTrackEnded = useCallback(() => {
     if (repeatMode === 'one') {
-      setPlaybackSession((prev) => (prev ? { ...prev, streamNonce: Date.now() } : null));
+      setPlaybackSession((prev) => (prev ? { ...prev, streamNonce: Date.now(), autoPlay: true } : null));
       return;
     }
     if (!playbackSession || playbackSession.playlist.length <= 1) {
       if (repeatMode === 'all' && playbackSession) {
-        setPlaybackSession({ ...playbackSession, streamNonce: Date.now() });
+        setPlaybackSession({ ...playbackSession, streamNonce: Date.now(), autoPlay: true });
       }
       return;
     }
@@ -1017,7 +1243,7 @@ export const MobileApp: React.FC = () => {
   useBackHandler(
     {
       isKeyboardOpen,
-      hasOpenModal: false,
+      hasOpenModal: walkthroughOpen,
       playerMode: playbackSession ? playbackSession.viewMode : 'closed',
       isDrawerOpen,
       searchQuery: currentTab === 'analyzer' ? '' : filterQuery,
@@ -1303,6 +1529,7 @@ export const MobileApp: React.FC = () => {
               onSave={handleSaveSettings}
               onShowToast={showToast}
               onEngineUpdated={refreshEngineStatus}
+              onStartWalkthrough={startWalkthrough}
             />
           </Suspense>
         )}
@@ -1337,7 +1564,7 @@ export const MobileApp: React.FC = () => {
                   return prev;
                 }
                 playbackHistoryRef.current.push(prev.task);
-                return { ...prev, task: nextTask, streamNonce: Date.now() };
+                return { ...prev, task: nextTask, streamNonce: Date.now(), autoPlay: true };
               })
             }
             onPrevious={() => navigatePlaybackTrack(-1)}
@@ -1364,66 +1591,38 @@ export const MobileApp: React.FC = () => {
         </Suspense>
       )}
 
-      <ModalSheet
-        open={showYoutubeWelcome}
-        onClose={dismissYoutubeWelcome}
-        ariaLabel={(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
-        zIndexClassName="z-[75]"
-        backdropClassName="p-5 backdrop-blur-sm"
-        panelClassName="w-full max-w-sm rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 shadow-2xl space-y-4"
-      >
-        <div onTouchStart={(e) => e.stopPropagation()} className="space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <m.div
-                initial={{ scale: 0.85, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-                className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center flex-shrink-0 text-rose-400"
-              >
-                <LogIn className="w-4 h-4" />
-              </m.div>
-              <h2 className="text-base font-bold text-[var(--text-primary)] leading-tight">
-                {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeTitle}
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={dismissYoutubeWelcome}
-              aria-label={getLoadedTranslation(activeLanguage).common.close}
-              className="p-1.5 rounded-lg text-[var(--text-secondary)] active:bg-white/10"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-            {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeBody}
-          </p>
-          <m.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18, delay: 0.03, ease: [0.23, 1, 0.32, 1] }}
-            className="flex items-center justify-end gap-2 pt-1"
-          >
-            <button
-              type="button"
-              onClick={dismissYoutubeWelcome}
-              className="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] active:scale-95 transition-transform"
-            >
-              {(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeLater}
-            </button>
-            <button
-              type="button"
-              disabled={signingInWelcomeYt}
-              onClick={() => void handleWelcomeYoutubeSignIn()}
-              className="btn-action-primary px-4 py-2 text-xs font-semibold gap-1.5 disabled:opacity-50"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>{(MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en).youtubeWelcomeSignIn}</span>
-            </button>
-          </m.div>
-        </div>
-      </ModalSheet>
+      <WelcomeWalkthrough
+        open={walkthroughOpen}
+        stepIndex={walkthroughStep}
+        language={activeLanguage}
+        onChangeLanguage={handleChangeLanguage}
+        youtubeSignedIn={youtubeSignedIn}
+        signingInYoutube={signingInWelcomeYt}
+        analyzerLoading={isLoading}
+        analyzerLoadError={walkthroughLoadError}
+        queueDownloadStatus={(() => {
+          const tracked =
+            (walkthroughTaskIdRef.current
+              ? tasks.find((t) => t.id === walkthroughTaskIdRef.current)
+              : null) ?? tasks[0];
+          if (!tracked) return 'idle';
+          if (tracked.status === 'completed') return 'completed';
+          if (tracked.status === 'error' || tracked.status === 'cancelled') return 'error';
+          return 'downloading';
+        })()}
+        queueDownloadProgress={(() => {
+          const tracked =
+            (walkthroughTaskIdRef.current
+              ? tasks.find((t) => t.id === walkthroughTaskIdRef.current)
+              : null) ?? tasks[0];
+          return tracked?.progress ?? 0;
+        })()}
+        onStepChange={handleWalkthroughStepChange}
+        onDismiss={dismissWalkthrough}
+        onFinish={finishWalkthrough}
+        onSignInYoutube={() => void handleWelcomeYoutubeSignIn()}
+        onRetryLoadSample={handleLoadWalkthroughSample}
+      />
     </LanguageProvider>
   );
 };

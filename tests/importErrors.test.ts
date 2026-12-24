@@ -4,8 +4,8 @@ import { getLoadedTranslation, loadTranslation } from '../src/shared/i18n/transl
 import { extractRawErrorMessage, localizeImportError } from '../src/features/playlist-import/domain/importErrors.ts';
 
 test('localizeImportError maps Amazon and URL validation codes to English and Spanish', async () => {
-  const en = await loadTranslation('en');
-  const es = getLoadedTranslation('es');
+  const en = getLoadedTranslation('en');
+  const es = await loadTranslation('es');
   const enErrors = en.importModal.errors;
   const esErrors = es.importModal.errors;
 

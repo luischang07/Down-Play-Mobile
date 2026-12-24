@@ -30,3 +30,22 @@ test('localizes errors across languages and hides raw technical tracebacks', () 
   const koUnknown = localizeAppError('Traceback (most recent call last):\n  File "yt_dlp/__main__.py"', 'ko');
   assert.ok(!koUnknown.includes('Traceback'));
 });
+
+test('does not suggest YouTube sign-in for non-YouTube URLs like TikTok', () => {
+  const tiktokUrl = 'https://www.tiktok.com/@user/video/1234567890';
+  assert.equal(classifyAppError('HTTP Error 403: Forbidden', tiktokUrl), 'ERR_FORBIDDEN_GENERIC');
+  assert.equal(classifyAppError('ERROR: [TikTok] 123: HTTP Error 403: Forbidden'), 'ERR_FORBIDDEN_GENERIC');
+  assert.equal(classifyAppError('Login required to view this video', tiktokUrl), 'ERR_AUTH_REQUIRED');
+
+  const esMsg = localizeAppError('HTTP Error 403: Forbidden', 'es', 'ERR_GENERIC_DOWNLOAD', tiktokUrl);
+  assert.match(esMsg, /403/);
+  assert.ok(!/youtube/i.test(esMsg));
+
+  const ytMsg = localizeAppError(
+    'HTTP Error 403: Forbidden',
+    'en',
+    'ERR_GENERIC_DOWNLOAD',
+    'https://youtu.be/eHHQaoEW30Q'
+  );
+  assert.match(ytMsg, /YouTube/i);
+});

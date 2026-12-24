@@ -8,7 +8,7 @@ import type {
   VideoCodec,
 } from '../types/index.ts';
 import { normalizeLanguage } from '../i18n/translations.ts';
-import { normalizeThemeMode } from './theme.ts';
+import { normalizeThemeMode, sanitizeCustomTheme, sanitizeSavedCustomThemes } from './theme.ts';
 import { isSafeMediaImageUrl, isSafeServerUrl } from './safeUrl.ts';
 import { validateMediaUrl } from '../../features/analyzer/domain/supportedPlatforms.ts';
 
@@ -94,6 +94,11 @@ export function sanitizePersistedSettings(raw: unknown, defaults: AppSettings): 
 
   return {
     theme: normalizeThemeMode(typeof raw.theme === 'string' ? raw.theme : undefined),
+    customTheme: raw.customTheme !== undefined ? sanitizeCustomTheme(raw.customTheme) : defaults.customTheme,
+    savedCustomThemes:
+      raw.savedCustomThemes !== undefined
+        ? sanitizeSavedCustomThemes(raw.savedCustomThemes)
+        : defaults.savedCustomThemes,
     language: normalizeLanguage(typeof raw.language === 'string' ? raw.language : undefined),
     downloadPath,
     serverUrl,

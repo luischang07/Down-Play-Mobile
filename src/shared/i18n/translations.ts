@@ -1,9 +1,9 @@
 import type { Language } from '../types/index.ts';
-import { es } from './locales/es.ts';
+import { en } from './locales/en.ts';
 
 export const LANGUAGE_OPTIONS: readonly { id: Language; label: string; badge: string }[] = [
-  { id: 'es', label: 'Español', badge: 'ES' },
   { id: 'en', label: 'English', badge: 'EN' },
+  { id: 'es', label: 'Español', badge: 'ES' },
   { id: 'zh', label: '中文', badge: 'ZH' },
   { id: 'hi', label: 'हिन्दी', badge: 'HI' },
   { id: 'ar', label: 'العربية', badge: 'AR' },
@@ -17,7 +17,7 @@ export function normalizeLanguage(raw?: string | null): Language {
   if (raw && LANGUAGE_OPTIONS.some((opt) => opt.id === raw)) {
     return raw as Language;
   }
-  return 'es';
+  return 'en';
 }
 
 export interface TranslationSchema {
@@ -510,8 +510,8 @@ export interface TranslationSchema {
 }
 
 const localeLoaders: Record<Language, () => Promise<TranslationSchema>> = {
-  es: async () => es,
-  en: () => import('./locales/en.ts').then((m) => m.en),
+  en: async () => en,
+  es: () => import('./locales/es.ts').then((m) => m.es),
   zh: () => import('./locales/zh.ts').then((m) => m.zh),
   hi: () => import('./locales/hi.ts').then((m) => m.hi),
   ar: () => import('./locales/ar.ts').then((m) => m.ar),
@@ -521,10 +521,10 @@ const localeLoaders: Record<Language, () => Promise<TranslationSchema>> = {
   ja: () => import('./locales/ja.ts').then((m) => m.ja),
 };
 
-export const defaultTranslation: TranslationSchema = es;
+export const defaultTranslation: TranslationSchema = en;
 
 const loadedTranslations: Partial<Record<Language, TranslationSchema>> = {
-  es,
+  en,
 };
 
 const pendingLoads: Partial<Record<Language, Promise<TranslationSchema>>> = {};
@@ -536,7 +536,7 @@ export function isTranslationLoaded(lang?: Language | null): boolean {
 
 export function getLoadedTranslation(lang?: Language | null): TranslationSchema {
   const normalized = normalizeLanguage(lang);
-  return loadedTranslations[normalized] ?? es;
+  return loadedTranslations[normalized] ?? en;
 }
 
 export async function loadTranslation(lang?: Language | null): Promise<TranslationSchema> {
