@@ -169,6 +169,7 @@ fn collect_media_from_dir(
     max_depth: u8,
     subfolder_name: Option<&str>,
     lyrics_cache_dir: Option<&Path>,
+    orders_cache_dir: Option<&Path>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -206,6 +207,7 @@ fn collect_media_from_dir(
                     max_depth - 1,
                     child_folder.as_deref().or(subfolder_name),
                     lyrics_cache_dir,
+                    orders_cache_dir,
                 );
             }
             continue;
@@ -258,7 +260,7 @@ fn collect_media_from_dir(
         media_entries.push((path, entry, is_video, ext_lower));
     }
 
-    let order_map = downloader::load_playlist_order_map(dir);
+    let order_map = downloader::load_playlist_order_map_with_cache(dir, orders_cache_dir);
     for (path, entry, is_video, ext_lower) in media_entries {
         let Ok(meta) = entry.metadata() else {
             continue;
@@ -424,6 +426,7 @@ fn scan_dirs_with_thumbs(app: &AppHandle, dirs: Vec<PathBuf>) -> Vec<LibraryScan
         .and_then(|d| media_protocol::register_trusted_internal_root(&d).ok());
 
     let lyrics_cache_dir = persistent_lyrics_dir(app);
+    let orders_cache_dir = downloader::persistent_playlist_orders_dir(app);
 
     let mut items = Vec::new();
     let mut thumb_jobs = Vec::new();
@@ -437,6 +440,7 @@ fn scan_dirs_with_thumbs(app: &AppHandle, dirs: Vec<PathBuf>) -> Vec<LibraryScan
                 3,
                 None,
                 lyrics_cache_dir.as_deref(),
+                orders_cache_dir.as_deref(),
             );
         }
     }
@@ -568,11 +572,12 @@ async fn scan_android_library(
 const MAX_PLAYLIST_ORDER_JSON_BYTES: usize = 512 * 1024;
 
 #[tauri::command]
-async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
+async fn get_playlist_order_json(app: AppHandle, dir_path: String) -> Result<String, String> {
     let trimmed = dir_path.trim().to_string();
     if trimmed.is_empty() {
         return Err("Missing directory path".to_string());
     }
+    let orders_cache_dir = downloader::persistent_playlist_orders_dir(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let dir = Path::new(&trimmed);
         if std::fs::symlink_metadata(dir)
@@ -584,22 +589,20 @@ async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
         let canonical_dir = media_protocol::canonicalize_within_allowed_roots(dir)
             .ok_or_else(|| "Directory outside allowed roots".to_string())?;
         let order_path = canonical_dir.join(downloader::PLAYLIST_ORDER_FILE);
-        match std::fs::symlink_metadata(&order_path) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err("Symlink playlist order file not allowed".to_string());
-                }
-                if meta.len() > MAX_PLAYLIST_ORDER_JSON_BYTES as u64 {
-                    return Err("Playlist order file exceeds size limit".to_string());
-                }
+        if let Ok(meta) = std::fs::symlink_metadata(&order_path) {
+            if meta.file_type().is_symlink() {
+                return Err("Symlink playlist order file not allowed".to_string());
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("{}".to_string()),
-            Err(e) => return Err(format!("Failed to inspect playlist order: {e}")),
+            if meta.len() > MAX_PLAYLIST_ORDER_JSON_BYTES as u64 {
+                return Err("Playlist order file exceeds size limit".to_string());
+            }
         }
-        match std::fs::read_to_string(&order_path) {
-            Ok(content) => Ok(content),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
-            Err(e) => Err(format!("Failed to read playlist order: {e}")),
+        let map =
+            downloader::load_playlist_order_map_with_cache(&canonical_dir, orders_cache_dir.as_deref());
+        if map.is_empty() {
+            Ok("{}".to_string())
+        } else {
+            Ok(downloader::format_playlist_order_json(&map))
         }
     })
     .await
@@ -607,7 +610,11 @@ async fn get_playlist_order_json(dir_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), String> {
+async fn save_playlist_order_json(
+    app: AppHandle,
+    dir_path: String,
+    json: String,
+) -> Result<(), String> {
     let trimmed = dir_path.trim().to_string();
     if trimmed.is_empty() {
         return Err("Missing directory path".to_string());
@@ -617,8 +624,7 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
     }
     let parsed: HashMap<String, u32> = serde_json::from_str(&json)
         .map_err(|_| "Invalid playlist order JSON".to_string())?;
-    let sanitized_json = serde_json::to_string_pretty(&parsed)
-        .map_err(|e| format!("Failed to serialize playlist order: {e}"))?;
+    let orders_cache_dir = downloader::persistent_playlist_orders_dir(&app);
 
     tauri::async_runtime::spawn_blocking(move || {
         let dir = Path::new(&trimmed);
@@ -636,8 +642,11 @@ async fn save_playlist_order_json(dir_path: String, json: String) -> Result<(), 
                 return Err("Symlink playlist order file not allowed".to_string());
             }
         }
-        std::fs::write(&order_path, sanitized_json.as_bytes())
-            .map_err(|e| format!("Failed to save playlist order: {e}"))
+        downloader::write_playlist_order_map_with_cache(
+            &canonical_dir,
+            &parsed,
+            orders_cache_dir.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("Failed to save playlist order: {e}"))?
@@ -705,6 +714,7 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
             })
             .collect();
 
+        let is_audio = media_protocol::is_audio_ext(ext);
         let lrc_text = if let Some(manual_text) = lyrics_data_dir
             .as_deref()
             .and_then(|d| {
@@ -716,22 +726,24 @@ async fn find_sidecar_media(app: AppHandle, file_path: String) -> Result<Sidecar
             Some(manual_text)
         } else if let Some(lrc_path) = sidecars.lrc {
             std::fs::read_to_string(lrc_path).ok()
-        } else if media_protocol::is_audio_ext(ext) {
-            lyrics::read_embedded_audio_lyrics(Some(eng.as_ref()), &canonical)
-                .or_else(|| {
-                    lyrics_data_dir
-                        .as_deref()
-                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                })
-                .or_else(|| {
-                    legacy_lyrics_cache_dir
-                        .as_deref()
-                        .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                })
         } else {
-            None
+            (if is_audio {
+                lyrics::read_embedded_audio_lyrics(Some(eng.as_ref()), &canonical)
+            } else {
+                None
+            })
+            .or_else(|| {
+                lyrics_data_dir
+                    .as_deref()
+                    .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+            })
+            .or_else(|| {
+                legacy_lyrics_cache_dir
+                    .as_deref()
+                    .and_then(|d| lyrics::read_cached_lrc_path(d, &canonical))
+                    .and_then(|p| std::fs::read_to_string(p).ok())
+            })
         };
 
         Ok(SidecarMediaInfo { subtitles, lrc_text })
@@ -795,7 +807,8 @@ async fn delete_media_file(app: AppHandle, file_path: String) -> Result<(), Stri
             }
         }
 
-        downloader::remove_playlist_order_entry(&canonical);
+        let orders_cache_dir = downloader::persistent_playlist_orders_dir(&app);
+        downloader::remove_playlist_order_entry_with_cache(&canonical, orders_cache_dir.as_deref());
         app.downplay()
             .delete_media(to_delete)
             .map(|_| ())
@@ -827,6 +840,8 @@ async fn delete_media_folder(app: AppHandle, folder_path: String) -> Result<(), 
                 .delete_media(files)
                 .map_err(|e| format!("No se pudieron eliminar los archivos de la carpeta: {e}"))?;
         }
+        let orders_cache_dir = downloader::persistent_playlist_orders_dir(&app);
+        downloader::remove_playlist_order_cache_for_dir(&canonical, orders_cache_dir.as_deref());
         if canonical.exists() {
             std::fs::remove_dir_all(&canonical)
                 .map_err(|e| format!("No se pudo eliminar la carpeta: {e}"))?;
@@ -873,12 +888,17 @@ async fn save_manual_lyrics_for_file(
                 .map(|r| r.overwritten)
                 .unwrap_or(false)
         };
+        let is_audio = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(media_protocol::is_audio_ext)
+            .unwrap_or(false);
         lyrics::save_manual_lyrics_for_file_with_overwrite(
             &canonical,
             &lrc_content,
-            Some(eng.as_ref()),
+            if is_audio { Some(eng.as_ref()) } else { None },
             lyrics_cache_dir.as_deref(),
-            Some(&overwrite),
+            if is_audio { Some(&overwrite) } else { None },
         )
         .map(|_| ())
         .ok_or_else(|| "No se pudieron guardar las letras.".to_string())
@@ -935,13 +955,18 @@ async fn fetch_lyrics_for_file(
         return Ok(false);
     }
 
+    let is_audio = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(media_protocol::is_audio_ext)
+        .unwrap_or(false);
     let lyrics_cache_dir = persistent_lyrics_dir(&app);
     let saved = lyrics::save_auto_lyrics_for_file(
         &canonical,
         &clean_title,
         &clean_artist,
         duration_secs,
-        Some(eng.as_ref()),
+        if is_audio { Some(eng.as_ref()) } else { None },
         lyrics_cache_dir.as_deref(),
     )
     .await;

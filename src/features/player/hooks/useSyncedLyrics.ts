@@ -105,7 +105,7 @@ export function useSyncedLyrics({
     let cancelled = false;
     const force = retryNonce > 0;
 
-    if (!filePath || format !== 'audio') {
+    if (!filePath) {
       setLines([]);
       setMissing(true);
       setLoading(false);

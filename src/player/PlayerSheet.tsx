@@ -4,6 +4,7 @@ import { AnimatePresence, animate, m, useMotionValue } from 'motion/react';
 import {
   ChevronDown,
   ChevronsRight,
+  Film,
   Maximize,
   Minimize,
   Music,
@@ -380,10 +381,10 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
     if (activeSubLang) lastSubLangRef.current = activeSubLang;
   }, [activeSubLang]);
 
-  // Keep dpKeepFs active synchronously while PlayerSheet owns fullscreen (or is handing off from LyricsStage)
+  // Keep dpKeepFs active synchronously while PlayerSheet owns fullscreen
   // so LyricsStage's delayed AnimatePresence unmount never reverts Android orientation back to portrait.
   if (typeof document !== 'undefined') {
-    if (isFullscreen || (!isAudio && ownLyricsFullscreenRef.current)) {
+    if (isFullscreen) {
       document.documentElement.dataset.dpKeepFs = '1';
     }
   }
@@ -396,29 +397,6 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
       delete document.documentElement.dataset.dpKeepFs;
     }
   }, [isFullscreen]);
-
-  // Never keep Lyrics open for videos; if user was in standalone lyrics fullscreen, hand off to horizontal video fullscreen
-  useEffect(() => {
-    if (!isAudio) {
-      const wasInOwnLyricsFs = ownLyricsFullscreenRef.current;
-      const wasInEmbeddedLyricsFs = isFullscreen && showFullscreenLyrics;
-      ownLyricsFullscreenRef.current = false;
-      if (activeTab === 'lyrics') setActiveTab('upnext');
-      if (showFullscreenLyrics) setShowFullscreenLyrics(false);
-      if (wasInOwnLyricsFs) {
-        if (typeof document !== 'undefined') {
-          document.documentElement.dataset.dpKeepFs = '1';
-        }
-        setIsFullscreen(true);
-        setControlsVisible(true);
-        setSettingsView(null);
-        onFullscreenChange(true);
-        PlatformService.setNativeFullscreen(true, false, 'auto');
-      } else if (wasInEmbeddedLyricsFs) {
-        PlatformService.setNativeFullscreen(true, false, 'auto');
-      }
-    }
-  }, [isAudio, activeTab, isFullscreen, showFullscreenLyrics, onFullscreenChange]);
 
   // Always show controls when switching to audio
   useEffect(() => {
@@ -665,7 +643,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
         onVideoZoomChange?.(IDENTITY_ZOOM, false);
       }
       setIsFullscreen(next);
-      if (next && isAudio && activeTab === 'lyrics') {
+      if (next && activeTab === 'lyrics') {
         setShowFullscreenLyrics(true);
       } else if (!next) {
         setShowFullscreenLyrics(false);
@@ -1516,34 +1494,40 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
-            {isAudio && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSettingsView(null);
-                  if (fullscreenMode) {
-                    setShowFullscreenLyrics((v) => !v);
-                  } else {
-                    setActiveTab((tab) => (tab === 'lyrics' ? 'upnext' : 'lyrics'));
-                  }
-                }}
-                aria-label={t.player.lyricsTitle ?? 'Lyrics'}
-                aria-pressed={fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics'}
-                style={{
-                  color: (fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics')
-                    ? undefined
-                    : '#ffffff',
-                }}
-                className={`${btnH} ${iconBtnW} rounded-lg border flex items-center justify-center active:scale-95 transition-colors ${
-                  (fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics')
-                    ? 'bg-rose-500/25 border-rose-500/50 text-rose-200'
-                    : 'bg-black/45 border-white/15 text-white'
-                }`}
-              >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSettingsView(null);
+                if (fullscreenMode) {
+                  setShowFullscreenLyrics((v) => !v);
+                } else {
+                  setActiveTab((tab) => (tab === 'lyrics' ? 'upnext' : 'lyrics'));
+                }
+              }}
+              aria-label={
+                !isAudio && (fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics')
+                  ? t.library.typeVideo
+                  : t.player.lyricsTitle ?? 'Lyrics'
+              }
+              aria-pressed={fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics'}
+              style={{
+                color: (fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics')
+                  ? undefined
+                  : '#ffffff',
+              }}
+              className={`${btnH} ${iconBtnW} rounded-lg border flex items-center justify-center active:scale-95 transition-colors ${
+                (fullscreenMode ? showFullscreenLyrics : activeTab === 'lyrics')
+                  ? 'bg-rose-500/25 border-rose-500/50 text-rose-200'
+                  : 'bg-black/45 border-white/15 text-white'
+              }`}
+            >
+              {!isAudio && fullscreenMode && showFullscreenLyrics ? (
+                <Film className="w-4 h-4" />
+              ) : (
                 <Mic2 className="w-4 h-4" />
-              </button>
-            )}
+              )}
+            </button>
 
             {!isAudio && subtitles.length > 0 && (
               <button
@@ -1804,46 +1788,33 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               </button>
             </div>
 
-            {/* Section tabs: Up Next (always) + Lyrics (audio only!) */}
+            {/* Section tabs: Up Next + Lyrics (for both audio and video) */}
             <div className="flex items-center justify-between pt-1 border-t border-[var(--border-subtle)]">
-              {isAudio ? (
-                <SegmentedPills
-                  value={activeTab}
-                  onChange={setActiveTab}
-                  className="w-fit max-w-full"
-                  buttonClassName="px-3 py-1.5 text-xs"
-                  options={[
-                    {
-                      value: 'upnext',
-                      label: t.player.upNext(playlist.length),
-                      icon: <ListMusic className="w-3.5 h-3.5" />,
-                    },
-                    {
-                      value: 'lyrics',
-                      label: t.player.lyricsTitle,
-                      icon: <Mic2 className="w-3.5 h-3.5" />,
-                    },
-                  ]}
-                />
-              ) : (
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('upnext')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/15 text-rose-400"
-                  >
-                    <ListMusic className="w-3.5 h-3.5" />
-                    <span>{t.player.upNext(playlist.length)}</span>
-                  </button>
-                </div>
-              )}
+              <SegmentedPills
+                value={activeTab}
+                onChange={setActiveTab}
+                className="w-fit max-w-full"
+                buttonClassName="px-3 py-1.5 text-xs"
+                options={[
+                  {
+                    value: 'upnext',
+                    label: t.player.upNext(playlist.length),
+                    icon: <ListMusic className="w-3.5 h-3.5" />,
+                  },
+                  {
+                    value: 'lyrics',
+                    label: t.player.lyricsTitle,
+                    icon: <Mic2 className="w-3.5 h-3.5" />,
+                  },
+                ]}
+              />
             </div>
           </div>
 
-          {/* Tab Body: Up Next or Lyrics (audio only) */}
+          {/* Tab Body: Up Next or Lyrics */}
           <div className={isLandscape ? 'min-h-[220px]' : 'flex-1 min-h-0 overflow-hidden'}>
             <AnimatePresence mode="wait" initial={false}>
-              {activeTab === 'upnext' || !isAudio ? (
+              {activeTab === 'upnext' ? (
                 <m.div
                   key="tab-upnext"
                   initial={{ opacity: 0 }}
@@ -1912,6 +1883,16 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                       onOwnFullscreenChange={(fs) => {
                         ownLyricsFullscreenRef.current = fs;
                       }}
+                      onSwitchToVideo={
+                        !isAudio
+                          ? (wasFs) => {
+                              setActiveTab('upnext');
+                              if (wasFs) {
+                                setFullscreenMode(true);
+                              }
+                            }
+                          : undefined
+                      }
                       onClose={() => setActiveTab('upnext')}
                     />
                   </Suspense>
@@ -2065,11 +2046,11 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               onPointerUp={handleStagePointerEnd}
               onPointerCancel={handleStagePointerEnd}
               className={`dark-surface fixed inset-0 z-[65] select-none touch-none flex flex-col justify-between ${
-                isAudio ? 'bg-[#0b0d14]' : ''
+                isAudio || showFullscreenLyrics ? 'bg-[#0b0d14]' : ''
               }`}
             >
-              {/* Full-bleed blurred cover art or embedded lyrics for Audio fullscreen (keeps media fullscreen control bar) */}
-              {isAudio && showFullscreenLyrics ? (
+              {/* Full-bleed blurred cover art or embedded lyrics in fullscreen (keeps media fullscreen control bar) */}
+              {showFullscreenLyrics ? (
                 <div className="absolute inset-0 z-[15] overflow-hidden touch-pan-y">
                   <Suspense fallback={null}>
                     <LyricsStage
@@ -2114,7 +2095,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                 </div>
               ) : null}
 
-              {!isAudio && activeSubLang && activeCues.length > 0 && (
+              {!isAudio && !showFullscreenLyrics && activeSubLang && activeCues.length > 0 && (
                 <div className="absolute inset-0 pointer-events-none overflow-hidden">
                   <SubtitleOverlayWrapper
                     cues={activeCues}
@@ -2207,7 +2188,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
                     transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
                     style={{ paddingTop: 'max(12px, var(--safe-top))' }}
                     className={`pointer-events-none absolute top-0 inset-x-0 z-10 flex items-center justify-between gap-3 px-4 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent text-white ${
-                      isAudio && showFullscreenLyrics ? 'pr-48' : ''
+                      showFullscreenLyrics ? 'pr-48' : ''
                     }`}
                   >
                     <div className="min-w-0">
@@ -2223,7 +2204,7 @@ export const PlayerSheet: React.FC<PlayerSheetProps> = ({
               {renderResumePrompt(true)}
 
               <AnimatePresence>
-                {showRotateSuggestion && !isAudio && (
+                {showRotateSuggestion && !isAudio && !showFullscreenLyrics && (
                   <m.button
                     key="fs-os-rotate-suggestion"
                     type="button"

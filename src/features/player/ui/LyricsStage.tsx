@@ -1,7 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
-import { Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
+import { Film, Languages, Loader2, Maximize, Minimize, Mic2, Minus, Music, Pause, Play, Plus, Search, SkipBack, SkipForward, Upload, X } from 'lucide-react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { LANGUAGE_OPTIONS } from '../../../shared/i18n/translations';
 import { LyricsTaskLike, useSyncedLyrics } from '../hooks/useSyncedLyrics';
@@ -31,6 +31,7 @@ interface LyricsStageProps {
   onPrevious?: () => void;
   onNext?: () => void;
   onClose?: () => void;
+  onSwitchToVideo?: (wasFullscreen: boolean) => void;
   onToggleFullscreen?: () => void;
   onOwnFullscreenChange?: (fs: boolean) => void;
   className?: string;
@@ -146,7 +147,7 @@ const LyricsFullscreenTimeLabel: React.FC<{ duration: number }> = React.memo(({ 
 LyricsFullscreenTimeLabel.displayName = 'LyricsFullscreenTimeLabel';
 
 export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
-  ({ track, videoRef, embedded = false, isFullscreen: isFullscreenProp = false, controlsVisible: controlsVisibleProp, resumePromptTime = null, onPrevious, onNext, onClose, onToggleFullscreen, onOwnFullscreenChange, className = '' }, ref) => {
+  ({ track, videoRef, embedded = false, isFullscreen: isFullscreenProp = false, controlsVisible: controlsVisibleProp, resumePromptTime = null, onPrevious, onNext, onClose, onSwitchToVideo, onToggleFullscreen, onOwnFullscreenChange, className = '' }, ref) => {
     const { language, t } = useLanguage();
     const lyrics = useSyncedLyrics({ task: track, videoRef, enabled: true });
     const localRef = useRef<HTMLDivElement | null>(null);
@@ -799,6 +800,25 @@ export const LyricsStage = forwardRef<HTMLDivElement, LyricsStageProps>(
 
           {!embedded && (
             <>
+              {onSwitchToVideo && track.format !== 'audio' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wasFs = isOwnFullscreen;
+                    if (isOwnFullscreen) {
+                      setIsOwnFullscreen(false);
+                      onOwnFullscreenChange?.(false);
+                    }
+                    onSwitchToVideo(wasFs);
+                  }}
+                  title={t.library.typeVideo}
+                  aria-label={t.library.typeVideo}
+                  className="h-8 px-2.5 rounded-lg bg-black/30 hover:bg-black/45 border border-white/10 text-white/85 hover:text-white flex items-center gap-1 text-[11px] font-medium transition-colors"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>{t.library.typeVideo}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={toggleFullscreen}
