@@ -94,14 +94,45 @@ pub struct DownloadOptions {
 }
 
 pub const PLAYLIST_ORDER_FILE: &str = ".downplay-order.json";
+const MAX_PLAYLIST_ORDER_BYTES: u64 = 512 * 1024;
 
 fn playlist_order_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn write_playlist_order_map(dir: &Path, map: &HashMap<String, u32>) {
-    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
+pub fn persistent_playlist_orders_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .ok()
+        .map(|d| d.join("playlist_orders"))
+}
+
+fn fnv1a_64_str(s: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn normalized_dir_cache_key(dir: &Path) -> String {
+    let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let raw = resolved.to_string_lossy().replace('\\', "/");
+    let trimmed = raw.trim_end_matches('/');
+    let stripped = trimmed.strip_prefix("//?/").unwrap_or(trimmed);
+    stripped.to_lowercase()
+}
+
+pub fn playlist_order_cache_path(cache_dir: &Path, dir: &Path) -> PathBuf {
+    let key = normalized_dir_cache_key(dir);
+    let hash = fnv1a_64_str(&key);
+    cache_dir.join(format!("order_{hash:016x}.json"))
+}
+
+pub fn format_playlist_order_json(map: &HashMap<String, u32>) -> String {
     let mut entries: Vec<(&String, &u32)> = map.iter().collect();
     entries.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
     let mut json = String::from("{\n");
@@ -118,17 +149,100 @@ fn write_playlist_order_map(dir: &Path, map: &HashMap<String, u32>) {
         }
     }
     json.push_str("}\n");
-    let tmp_path = dir.join(".downplay-order.json.tmp");
-    if std::fs::write(&tmp_path, json).is_ok() {
-        let _ = std::fs::rename(&tmp_path, &manifest_path);
+    json
+}
+
+fn read_order_file_with_mtime(
+    path: &Path,
+) -> Option<(HashMap<String, u32>, std::time::SystemTime)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_PLAYLIST_ORDER_BYTES {
+        return None;
     }
+    let raw = std::fs::read_to_string(path).ok()?;
+    let map = serde_json::from_str::<HashMap<String, u32>>(&raw).ok()?;
+    let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+    Some((map, mtime))
+}
+
+fn write_atomic_json_file(target: &Path, json: &str) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err("Symlink playlist order file not allowed".to_string());
+        }
+    }
+    let Some(parent) = target.parent() else {
+        return Err("Missing parent directory".to_string());
+    };
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(PLAYLIST_ORDER_FILE);
+    let tmp_path = parent.join(format!("{file_name}.tmp"));
+    std::fs::write(&tmp_path, json.as_bytes())
+        .map_err(|e| format!("Failed to write playlist order: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp_path, target) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Failed to commit playlist order: {e}"));
+    }
+    Ok(())
+}
+
+pub fn write_playlist_order_map_with_cache(
+    dir: &Path,
+    map: &HashMap<String, u32>,
+    cache_dir: Option<&Path>,
+) -> Result<(), String> {
+    let json = format_playlist_order_json(map);
+    let direct_path = dir.join(PLAYLIST_ORDER_FILE);
+    let direct_res = write_atomic_json_file(&direct_path, &json);
+
+    let cache_res = if let Some(cd) = cache_dir {
+        let _ = std::fs::create_dir_all(cd);
+        let cache_path = playlist_order_cache_path(cd, dir);
+        write_atomic_json_file(&cache_path, &json)
+    } else {
+        Err("No cache directory configured".to_string())
+    };
+
+    if direct_res.is_ok() || cache_res.is_ok() {
+        Ok(())
+    } else {
+        direct_res.or(cache_res)
+    }
+}
+
+/// Atomically records `file_name -> playlist_index` in `<dir>/.downplay-order.json`
+/// and mirrors it in `cache_dir` (essential on Android 11+ Scoped Storage where
+/// public Music/Movies folders block writing `.json` files via POSIX `fs::write`).
+pub fn record_playlist_order_entry_with_cache(
+    file_path: &Path,
+    playlist_index: u32,
+    cache_dir: Option<&Path>,
+) {
+    let Some(dir) = file_path.parent() else {
+        return;
+    };
+    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    if file_name.trim().is_empty() {
+        return;
+    }
+    let key = file_name.to_lowercase();
+    let _guard = playlist_order_lock().lock().ok();
+    let mut map = load_playlist_order_map_with_cache(dir, cache_dir);
+    map.insert(key, playlist_index);
+    let _ = write_playlist_order_map_with_cache(dir, &map, cache_dir);
 }
 
 /// Atomically records `file_name -> playlist_index` in `<dir>/.downplay-order.json`.
 pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
-    if !file_path.is_file() {
-        return;
-    }
+    record_playlist_order_entry_with_cache(file_path, playlist_index, None);
+}
+
+/// Atomically removes a file's entry from `<dir>/.downplay-order.json` and `cache_dir` if present.
+pub fn remove_playlist_order_entry_with_cache(file_path: &Path, cache_dir: Option<&Path>) {
     let Some(dir) = file_path.parent() else {
         return;
     };
@@ -136,49 +250,63 @@ pub fn record_playlist_order_entry(file_path: &Path, playlist_index: u32) {
         return;
     };
     let key = file_name.to_lowercase();
-    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
     let _guard = playlist_order_lock().lock().ok();
-    let mut map: HashMap<String, u32> = std::fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    map.insert(key, playlist_index);
-    write_playlist_order_map(dir, &map);
+    let mut map = load_playlist_order_map_with_cache(dir, cache_dir);
+    if map.remove(&key).is_none() {
+        return;
+    }
+    let _ = write_playlist_order_map_with_cache(dir, &map, cache_dir);
 }
 
 /// Atomically removes a file's entry from `<dir>/.downplay-order.json` if present.
 pub fn remove_playlist_order_entry(file_path: &Path) {
-    let Some(dir) = file_path.parent() else {
+    remove_playlist_order_entry_with_cache(file_path, None);
+}
+
+/// Removes the app-private cached playlist order file for a deleted directory.
+pub fn remove_playlist_order_cache_for_dir(dir: &Path, cache_dir: Option<&Path>) {
+    let Some(cd) = cache_dir else {
         return;
     };
-    let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
-        return;
-    };
-    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
-    if !manifest_path.is_file() {
-        return;
-    }
-    let key = file_name.to_lowercase();
     let _guard = playlist_order_lock().lock().ok();
-    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
-        return;
-    };
-    let Ok(mut map) = serde_json::from_str::<HashMap<String, u32>>(&raw) else {
-        return;
-    };
-    if map.remove(&key).is_none() {
-        return;
+    let cache_path = playlist_order_cache_path(cd, dir);
+    let _ = std::fs::remove_file(cache_path);
+}
+
+/// Reads playlist order map from `<dir>/.downplay-order.json` and/or `cache_dir`,
+/// merging both with the more recently modified manifest winning on key conflicts.
+pub fn load_playlist_order_map_with_cache(
+    dir: &Path,
+    cache_dir: Option<&Path>,
+) -> HashMap<String, u32> {
+    let direct = read_order_file_with_mtime(&dir.join(PLAYLIST_ORDER_FILE));
+    let cached = cache_dir
+        .map(|cd| playlist_order_cache_path(cd, dir))
+        .and_then(|p| read_order_file_with_mtime(&p));
+
+    match (direct, cached) {
+        (Some((mut d_map, d_time)), Some((mut c_map, c_time))) => {
+            if c_time >= d_time {
+                for (k, v) in c_map {
+                    d_map.insert(k, v);
+                }
+                d_map
+            } else {
+                for (k, v) in d_map {
+                    c_map.insert(k, v);
+                }
+                c_map
+            }
+        }
+        (Some((d_map, _)), None) => d_map,
+        (None, Some((c_map, _))) => c_map,
+        (None, None) => HashMap::new(),
     }
-    write_playlist_order_map(dir, &map);
 }
 
 /// Reads `<dir>/.downplay-order.json` (lowercased filename -> 1-based playlist index).
 pub fn load_playlist_order_map(dir: &Path) -> HashMap<String, u32> {
-    let manifest_path = dir.join(PLAYLIST_ORDER_FILE);
-    std::fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    load_playlist_order_map_with_cache(dir, None)
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2999,8 +3127,13 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             if is_exact_path {
                 if let Some(pl_idx) = playlist_index {
                     let fp_order = final_path.clone();
+                    let orders_cache_dir = persistent_playlist_orders_dir(&app_done);
                     let _ = tokio::task::spawn_blocking(move || {
-                        record_playlist_order_entry(Path::new(&fp_order), pl_idx);
+                        record_playlist_order_entry_with_cache(
+                            Path::new(&fp_order),
+                            pl_idx,
+                            orders_cache_dir.as_deref(),
+                        );
                     })
                     .await;
                 }
@@ -3068,6 +3201,48 @@ mod tests {
         assert_eq!(map.get("그림자놀이 (shadow puppets).mp3"), Some(&3));
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn playlist_order_cache_fallback_persists_when_target_dir_is_unwritable() {
+        let cache_dir = std::env::temp_dir().join(format!(
+            "downplay_order_cache_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&cache_dir);
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        // Non-existent dir simulates Android Scoped Storage where POSIX fs::write into dir fails
+        let fake_public_dir = std::env::temp_dir().join(format!(
+            "downplay_nonexistent_public_dir_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fake_public_dir);
+
+        let f3 = fake_public_dir.join("Track Three.mp3");
+        let f1 = fake_public_dir.join("Track One.mp3");
+        let f2 = fake_public_dir.join("Track Two.mp3");
+
+        record_playlist_order_entry_with_cache(&f3, 3, Some(&cache_dir));
+        record_playlist_order_entry_with_cache(&f1, 1, Some(&cache_dir));
+        record_playlist_order_entry_with_cache(&f2, 2, Some(&cache_dir));
+
+        let loaded = load_playlist_order_map_with_cache(&fake_public_dir, Some(&cache_dir));
+        assert_eq!(loaded.get("track one.mp3"), Some(&1));
+        assert_eq!(loaded.get("track two.mp3"), Some(&2));
+        assert_eq!(loaded.get("track three.mp3"), Some(&3));
+
+        remove_playlist_order_entry_with_cache(&f2, Some(&cache_dir));
+        let after_remove = load_playlist_order_map_with_cache(&fake_public_dir, Some(&cache_dir));
+        assert_eq!(after_remove.get("track one.mp3"), Some(&1));
+        assert_eq!(after_remove.get("track two.mp3"), None);
+        assert_eq!(after_remove.get("track three.mp3"), Some(&3));
+
+        remove_playlist_order_cache_for_dir(&fake_public_dir, Some(&cache_dir));
+        let after_clear = load_playlist_order_map_with_cache(&fake_public_dir, Some(&cache_dir));
+        assert!(after_clear.is_empty());
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
     }
 
     #[test]

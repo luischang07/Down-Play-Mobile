@@ -680,7 +680,30 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
       if (!vid) return;
       if (action === 'play') {
         userPausedRef.current = false;
-        vid.play().catch(() => {});
+        const attemptReloadAndPlay = () => {
+          const resumeAt = Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
+          const onReady = () => {
+            if (resumeAt > 0.2 && (!Number.isFinite(vid.duration) || resumeAt < vid.duration)) {
+              try {
+                vid.currentTime = resumeAt;
+              } catch {
+                // ignore seek error before seekable
+              }
+            }
+            vid.play().then(() => syncNativePlaybackState(undefined, true)).catch(() => {});
+          };
+          vid.addEventListener('loadedmetadata', onReady, { once: true });
+          vid.load();
+        };
+        if (vid.readyState < 2) {
+          attemptReloadAndPlay();
+        } else {
+          vid.play()
+            .then(() => syncNativePlaybackState(undefined, true))
+            .catch(() => {
+              attemptReloadAndPlay();
+            });
+        }
       } else if (action === 'pause') {
         userPausedRef.current = true;
         vid.pause();

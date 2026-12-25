@@ -34,6 +34,7 @@ class MainActivity : TauriActivity() {
     private val shouldKeepActive: () -> Boolean
   ) : FrameLayout(context) {
     private var suppressedVisibility: Int? = null
+    private var flushedNonVisible: Boolean = false
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {
       if (visibility != View.VISIBLE && shouldKeepActive()) {
@@ -41,6 +42,7 @@ class MainActivity : TauriActivity() {
         return
       }
       suppressedVisibility = null
+      flushedNonVisible = visibility != View.VISIBLE
       super.dispatchWindowVisibilityChanged(visibility)
     }
 
@@ -48,7 +50,16 @@ class MainActivity : TauriActivity() {
       val pending = suppressedVisibility ?: return
       if (!shouldKeepActive()) {
         suppressedVisibility = null
+        flushedNonVisible = pending != View.VISIBLE
         super.dispatchWindowVisibilityChanged(pending)
+      }
+    }
+
+    fun restoreVisibilityForBackgroundPlayback() {
+      if (flushedNonVisible && shouldKeepActive()) {
+        flushedNonVisible = false
+        suppressedVisibility = View.GONE
+        super.dispatchWindowVisibilityChanged(View.VISIBLE)
       }
     }
   }
@@ -94,8 +105,9 @@ class MainActivity : TauriActivity() {
       rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE
     }
     PlaybackService.playbackActiveListener = { active ->
-      runOnUiThread {
+      val applyState = {
         if (active) {
+          backgroundMediaWrapper?.restoreVisibilityForBackgroundPlayback()
           DownPlayPlugin.keepWebViewAliveInBackground()
         } else if (isActivityPaused && !shouldKeepWebViewActive()) {
           backgroundMediaWrapper?.flushSuppressedVisibilityIfNeeded()
@@ -103,6 +115,11 @@ class MainActivity : TauriActivity() {
             runCatching { wv.onPause() }
           }
         }
+      }
+      if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+        applyState()
+      } else {
+        runOnUiThread(applyState)
       }
     }
     ShareIntentHandler.handleIntent(intent)

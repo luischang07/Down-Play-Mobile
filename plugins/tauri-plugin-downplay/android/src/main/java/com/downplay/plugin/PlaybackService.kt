@@ -132,6 +132,30 @@ class PlaybackService : MediaSessionService() {
             runCatching { startForegroundWithNotification() }
         }
     }
+    private val retryPlayRunnable = Runnable {
+        if (isActivelyPlaying && !lastIsPlaying) {
+            actionCallback?.invoke("play", null)
+        }
+    }
+
+    private fun wakeAndDispatchCommand(cmd: String, posMs: Long? = null) {
+        mainHandler.removeCallbacks(retryPlayRunnable)
+        val wakesPlayback = cmd == "play" || cmd == "next" || cmd == "previous"
+        if (wakesPlayback) {
+            requestAudioFocus()
+            acquireWakeLock()
+            isActivelyPlaying = true
+            playbackActiveListener?.invoke(true)
+            mainHandler.post {
+                actionCallback?.invoke(cmd, posMs)
+            }
+            if (cmd == "play") {
+                mainHandler.postDelayed(retryPlayRunnable, 180L)
+            }
+            return
+        }
+        actionCallback?.invoke(cmd, posMs)
+    }
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -155,7 +179,7 @@ class PlaybackService : MediaSessionService() {
         ensureNotificationChannel()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         forwardingPlayer = RemoteWebViewPlayer(Looper.getMainLooper()) { action, posMs ->
-            actionCallback?.invoke(action, posMs)
+            wakeAndDispatchCommand(action, posMs)
         }
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
@@ -196,6 +220,7 @@ class PlaybackService : MediaSessionService() {
         when (intent?.action) {
             ACTION_STOP_SERVICE -> {
                 mainHandler.removeCallbacks(repostNotificationRunnable)
+                mainHandler.removeCallbacks(retryPlayRunnable)
                 artworkJob?.cancel()
                 artworkJob = null
                 cachedArtworkKey = null
@@ -221,11 +246,7 @@ class PlaybackService : MediaSessionService() {
             ACTION_MEDIA_CMD -> {
                 val cmd = intent.getStringExtra(EXTRA_CMD)
                 if (!cmd.isNullOrBlank()) {
-                    if (cmd == "play") {
-                        isActivelyPlaying = true
-                        playbackActiveListener?.invoke(true)
-                    }
-                    actionCallback?.invoke(cmd, null)
+                    wakeAndDispatchCommand(cmd, null)
                 }
                 return START_STICKY
             }
@@ -260,6 +281,7 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 if (isPlaying) {
+                    mainHandler.removeCallbacks(retryPlayRunnable)
                     requestAudioFocus()
                     acquireWakeLock()
                 } else {
@@ -293,6 +315,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(repostNotificationRunnable)
+        mainHandler.removeCallbacks(retryPlayRunnable)
         artworkJob?.cancel()
         artworkJob = null
         cachedArtworkKey = null
@@ -315,6 +338,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun isLocalMediaUrl(url: String): Boolean {
         return url.startsWith("http://local-media.localhost/file/", ignoreCase = true) ||
+            url.startsWith("https://local-media.localhost/file/", ignoreCase = true) ||
             url.startsWith("local-media://file/", ignoreCase = true) ||
             url.startsWith("file://", ignoreCase = true) ||
             url.startsWith("/")
@@ -325,6 +349,8 @@ class PlaybackService : MediaSessionService() {
         return when {
             noQuery.startsWith("http://local-media.localhost/file/", ignoreCase = true) ->
                 Uri.decode(noQuery.removePrefix("http://local-media.localhost/file/"))
+            noQuery.startsWith("https://local-media.localhost/file/", ignoreCase = true) ->
+                Uri.decode(noQuery.removePrefix("https://local-media.localhost/file/"))
             noQuery.startsWith("local-media://file/", ignoreCase = true) ->
                 Uri.decode(noQuery.removePrefix("local-media://file/"))
             noQuery.startsWith("file://", ignoreCase = true) ->
@@ -408,6 +434,7 @@ class PlaybackService : MediaSessionService() {
             return false
         }
         val allowedRoots = listOfNotNull(
+            File(filesDir, "thumbs"),
             cacheDir,
             getExternalFilesDir(null),
             MediaStoreBridge.privateMediaDir(this),
