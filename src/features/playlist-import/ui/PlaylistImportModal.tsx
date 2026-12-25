@@ -250,7 +250,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
   }, []);
 
   const runMatching = useCallback(
-    async (pl: ExternalPlaylist, mode: 'audio' | 'video') => {
+    async (
+      pl: ExternalPlaylist,
+      mode: 'audio' | 'video',
+      opts?: { includeExisting?: boolean }
+    ) => {
       stopActiveMatching(false);
       userCancelledRef.current = false;
       const sessionId = `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -258,9 +262,10 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
       const controller = new AbortController();
       abortRef.current = controller;
 
-      setIsMatching(true);
-      setSourceError(null);
-      setMatchProgress({ completed: 0, total: pl.tracks.length });
+      const shouldSkipExisting = !opts?.includeExisting && skipExistingRef.current;
+      const preKeySet =
+        mode === 'video' ? existingVideoKeySetRef.current : existingAudioKeySetRef.current;
+
       const seedMatches: MatchedTrack[] = pl.tracks.map((src, idx) => ({
         index: idx,
         source: src,
@@ -268,9 +273,30 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         confidence: 0,
         matchMode: mode
       }));
+      const preDupIndices = new Set<number>();
+      const toMatchEntries: { origIdx: number; track: ExternalPlaylist['tracks'][number] }[] = [];
+      for (let idx = 0; idx < pl.tracks.length; idx++) {
+        const src = pl.tracks[idx];
+        if (shouldSkipExisting && isTrackInDuplicateKeySet({ index: idx, source: src }, preKeySet)) {
+          preDupIndices.add(idx);
+        } else {
+          toMatchEntries.push({ origIdx: idx, track: src });
+        }
+      }
+      const preSkippedCount = preDupIndices.size;
+
+      setSourceError(null);
       setMatches(seedMatches);
-      setDuplicateIndices(new Set());
+      setDuplicateIndices(preDupIndices);
       setSelectedIndices(new Set());
+      setMatchProgress({ completed: preSkippedCount, total: pl.tracks.length });
+
+      if (toMatchEntries.length === 0) {
+        activeSessionRef.current = '';
+        abortRef.current = null;
+        setIsMatching(false);
+        return;
+      }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         activeSessionRef.current = '';
@@ -280,69 +306,79 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
         return;
       }
 
-      let completedCount = 0;
+      setIsMatching(true);
+      let completedCount = preSkippedCount;
 
       try {
         const finalList = await PlatformService.matchImportedTracks(
-          pl.tracks,
+          toMatchEntries.map((e) => e.track),
           mode,
           sessionId,
           (ev) => {
             if (activeSessionRef.current !== sessionId) return;
-            completedCount = Math.max(completedCount, ev.completed);
+            const totalDone = preSkippedCount + ev.completed;
+            completedCount = Math.max(completedCount, totalDone);
             setMatchProgress((prev) => ({
-              completed: Math.max(prev.completed, ev.completed),
-              total: ev.total
+              completed: Math.max(prev.completed, totalDone),
+              total: pl.tracks.length
             }));
+            const mappedEntry =
+              ev.item && ev.item.index >= 0 && ev.item.index < toMatchEntries.length
+                ? toMatchEntries[ev.item.index]
+                : null;
+            if (!mappedEntry || !ev.item) return;
+            const remapped: MatchedTrack = { ...ev.item, index: mappedEntry.origIdx };
             setMatches((prev) => {
               const next = [...prev];
-              if (ev.item && ev.item.index >= 0 && ev.item.index < next.length) {
-                next[ev.item.index] = ev.item;
+              if (remapped.index >= 0 && remapped.index < next.length) {
+                next[remapped.index] = remapped;
               }
               return next;
             });
-            if (ev.item) {
-              const isDup = isMatchDuplicate(
-                ev.item,
-                matchModeRef.current,
-                existingAudioKeySetRef.current,
-                existingVideoKeySetRef.current
-              );
-              setDuplicateIndices((prev) => {
-                const had = prev.has(ev.item.index);
-                if (had === isDup) return prev;
+            const isDup = isMatchDuplicate(
+              remapped,
+              matchModeRef.current,
+              existingAudioKeySetRef.current,
+              existingVideoKeySetRef.current
+            );
+            setDuplicateIndices((prev) => {
+              const had = prev.has(remapped.index);
+              if (had === isDup) return prev;
+              const next = new Set(prev);
+              if (isDup) next.add(remapped.index);
+              else next.delete(remapped.index);
+              return next;
+            });
+            if (remapped.matched && (!skipExistingRef.current || !isDup)) {
+              setSelectedIndices((prev) => {
+                if (prev.has(remapped.index)) return prev;
                 const next = new Set(prev);
-                if (isDup) next.add(ev.item.index);
-                else next.delete(ev.item.index);
+                next.add(remapped.index);
                 return next;
               });
-              if (ev.item.matched && (!skipExistingRef.current || !isDup)) {
-                setSelectedIndices((prev) => {
-                  if (prev.has(ev.item.index)) return prev;
-                  const next = new Set(prev);
-                  next.add(ev.item.index);
-                  return next;
-                });
-              }
             }
           },
           { cookiesBrowser, cookiesFile, signal: controller.signal }
         );
         if (activeSessionRef.current === sessionId && Array.isArray(finalList)) {
           if (finalList.length > 0) {
-            completedCount = Math.max(completedCount, finalList.length);
+            completedCount = Math.max(completedCount, preSkippedCount + finalList.length);
+            const remappedList: MatchedTrack[] = [];
+            for (const item of finalList) {
+              if (!item || item.index < 0 || item.index >= toMatchEntries.length) continue;
+              remappedList.push({ ...item, index: toMatchEntries[item.index].origIdx });
+            }
             setMatches((prev) => {
               const merged = [...prev];
-              for (const item of finalList) {
-                if (item && item.index >= 0 && item.index < merged.length) {
+              for (const item of remappedList) {
+                if (item.index >= 0 && item.index < merged.length) {
                   merged[item.index] = item;
                 }
               }
               return merged;
             });
             const dupUpdates = new Map<number, boolean>();
-            for (const item of finalList) {
-              if (!item) continue;
+            for (const item of remappedList) {
               dupUpdates.set(
                 item.index,
                 isMatchDuplicate(
@@ -369,7 +405,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             });
             setSelectedIndices((prev) => {
               const next = new Set(prev);
-              for (const item of finalList) {
+              for (const item of remappedList) {
                 if (
                   item?.matched &&
                   (!skipExistingRef.current || !dupUpdates.get(item.index))
@@ -384,7 +420,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
             setSourceError(t.importModal.incompleteMatchError(completedCount, pl.tracks.length));
           } else if (
             !userCancelledRef.current &&
-            pl.tracks.length > 0 &&
+            toMatchEntries.length > 0 &&
             finalList.every((item) => !item?.matched)
           ) {
             setSourceError(
@@ -666,11 +702,17 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose, openAltRowIndex]);
 
-  const { matchedCount, selectableIndices, allSelected } = useMemo(() => {
+  const { matchedCount, skippedExistingCount, selectableIndices, allSelected } = useMemo(() => {
     let matched = 0;
+    let skippedExisting = 0;
     const selectable: number[] = [];
     for (const m of matches) {
-      if (!m.matched) continue;
+      if (!m.matched) {
+        if (skipExisting && duplicateIndices.has(m.index)) {
+          skippedExisting++;
+        }
+        continue;
+      }
       matched++;
       if (!skipExisting || !duplicateIndices.has(m.index)) {
         selectable.push(m.index);
@@ -678,6 +720,7 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
     }
     return {
       matchedCount: matched,
+      skippedExistingCount: skippedExisting,
       selectableIndices: selectable,
       allSelected:
         selectable.length > 0 && selectable.every((i) => selectedIndices.has(i)),
@@ -1167,7 +1210,21 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                 <span>
-                  {matchedCount} / {matches.length} {t.importModal.matchedBadge}
+                  {skippedExistingCount > 0 ? (
+                    skippedExistingCount === matches.length ? (
+                      <>
+                        {skippedExistingCount} / {matches.length} {t.importModal.alreadyInLibraryBadge}
+                      </>
+                    ) : (
+                      <>
+                        {matchedCount} / {matches.length - skippedExistingCount} {t.importModal.matchedBadge} · {skippedExistingCount} {t.importModal.alreadyInLibraryBadge}
+                      </>
+                    )
+                  ) : (
+                    <>
+                      {matchedCount} / {matches.length} {t.importModal.matchedBadge}
+                    </>
+                  )}
                 </span>
                 <div className="flex items-center gap-3">
                   {duplicateIndices.size > 0 && (
@@ -1176,6 +1233,14 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                       onClick={() => {
                         const nextSkip = !skipExisting;
                         setSkipExisting(nextSkip);
+                        if (
+                          !nextSkip &&
+                          playlist &&
+                          matches.some((item) => duplicateIndices.has(item.index) && !item.matched)
+                        ) {
+                          runMatching(playlist, matchMode, { includeExisting: true });
+                          return;
+                        }
                         setSelectedIndices((prev) => {
                           const next = new Set(prev);
                           for (const item of matches) {
@@ -1318,6 +1383,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                                   ({formatSec(item.matched!.duration ?? item.source.durationSecs)})
                                 </span>
                               )}
+                            </div>
+                          ) : isDuplicate && skipExisting ? (
+                            <div className="text-[11px] text-amber-400/80 flex items-center gap-1.5 mt-0.5">
+                              <Check className="w-3 h-3 flex-shrink-0" />
+                              <span>{t.importModal.alreadyInLibraryBadge}</span>
                             </div>
                           ) : !isMatching ? (
                             <div className="text-[11px] text-slate-500 mt-0.5">
