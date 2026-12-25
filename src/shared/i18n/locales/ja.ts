@@ -418,7 +418,7 @@ export const ja: TranslationSchema = {
     updateCheckFailed: '現在アップデートを確認できませんでした。',
     techDescriptions: {
       rust: '高速・安全・効率的なダウンロードのための内部エンジン。',
-      tauri: '低メモリ消費の軽量デスクトップパッケージング。',
+      tauri: '低メモリ消費の軽量モバイルパッケージング。',
       react: 'インタラクティブな UI とすべてのアプリ画面。',
       typescript: 'UI バグを防ぐ構造化された型安全なロジック。',
       tailwind: 'ビジュアルスタイリング、テーマ、モダンなデザイン。',

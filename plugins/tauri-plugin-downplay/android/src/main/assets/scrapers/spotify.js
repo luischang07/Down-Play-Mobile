@@ -149,7 +149,7 @@
       apiTracks: Array.from(state.apiMap.values()),
       error: errorCode || null
     };
-    __dpSendBridgePayload(NONCE, payload);
+    window.__dpSendBridgePayload(NONCE, payload);
   }
 
   const startedAt = Date.now();
@@ -180,6 +180,19 @@
     }
     if (rows.length > 0) {
       try { rows[rows.length - 1].scrollIntoView({ block: "end" }); } catch (_) {}
+      try {
+        let scroller = rows[0].parentElement;
+        while (scroller && scroller !== document.body) {
+          if (scroller.scrollHeight > scroller.clientHeight + 40) {
+            const ov = getComputedStyle(scroller).overflowY;
+            if (ov === "auto" || ov === "scroll" || ov === "overlay") {
+              scroller.scrollTop += Math.max(480, Math.round(scroller.clientHeight * 0.75));
+              break;
+            }
+          }
+          scroller = scroller.parentElement;
+        }
+      } catch (_) {}
     }
     if (count > lastCount) {
       lastCount = count;
@@ -187,7 +200,7 @@
     } else {
       stale++;
     }
-    if (stale >= 8 || elapsed > 55000) {
+    if (stale >= 10 || elapsed > 60000) {
       clearInterval(timer);
       send(null);
     }

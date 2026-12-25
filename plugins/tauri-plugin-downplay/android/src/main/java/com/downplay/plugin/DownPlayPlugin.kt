@@ -82,6 +82,12 @@ class LoginBrowserArgs {
 }
 
 @InvokeArg
+class ScrapePlaylistArgs {
+    var provider: String = ""
+    var url: String = ""
+}
+
+@InvokeArg
 class PlaybackStateArgs {
     var title: String = "Down-Play"
     var artist: String = ""
@@ -568,6 +574,26 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
                 val file = LoginBrowserActivity.youtubeCookiesFile(activity)
                 if (file.exists()) file.delete()
                 invoke.resolve()
+            }
+        }
+    }
+
+    @Command
+    fun scrapePlaylist(invoke: Invoke) {
+        val args = invoke.parseArgs(ScrapePlaylistArgs::class.java)
+        HeadlessPlaylistScraper.scrape(activity, args.provider, args.url) { json, err ->
+            if (json != null) {
+                invoke.resolve(
+                    JSObject()
+                        .put("scrapedJson", json)
+                        .put("error", null)
+                )
+            } else {
+                invoke.resolve(
+                    JSObject()
+                        .put("scrapedJson", null)
+                        .put("error", err ?: "Scrape failed")
+                )
             }
         }
     }

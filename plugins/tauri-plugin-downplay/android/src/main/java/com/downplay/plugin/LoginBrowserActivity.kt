@@ -20,6 +20,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
 
@@ -74,7 +75,7 @@ class LoginBrowserActivity : AppCompatActivity() {
 
         provider = intent.getStringExtra(EXTRA_PROVIDER)?.lowercase() ?: "youtube"
         targetUrl = intent.getStringExtra(EXTRA_URL) ?: "https://accounts.google.com/ServiceLogin?service=youtube"
-        desktopMode = provider == "amazon" || provider == "apple"
+        desktopMode = provider == "amazon" || provider == "apple" || provider == "spotify"
 
         if (ProviderNavigationPolicy.classify(provider, targetUrl) != ProviderNavigationPolicy.Decision.ALLOW) {
             val out = Intent().apply {
@@ -209,6 +210,19 @@ class LoginBrowserActivity : AppCompatActivity() {
             }
         }
 
+        if (provider != "youtube") {
+            scraperScript?.let { script ->
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    val origins = ProviderNavigationPolicy.scraperAllowedOrigins(provider)
+                    if (origins.isNotEmpty()) {
+                        runCatching {
+                            WebViewCompat.addDocumentStartJavaScript(webView, script, origins)
+                        }
+                    }
+                }
+            }
+        }
+
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -223,6 +237,15 @@ class LoginBrowserActivity : AppCompatActivity() {
                     }
                     ProviderNavigationPolicy.Decision.ALLOW -> false
                     ProviderNavigationPolicy.Decision.DENY -> true
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (provider != "youtube" && url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
+                    scraperScript?.let { script ->
+                        webView.evaluateJavascript(script, null)
+                    }
                 }
             }
 

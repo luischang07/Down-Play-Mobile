@@ -424,10 +424,10 @@ export const en: TranslationSchema = {
     updateCheckFailed: 'Could not check for updates right now.',
     techDescriptions: {
       rust: 'Internal engine for fast, safe, and efficient downloads.',
-      tauri: 'Lightweight desktop packaging with low memory usage.',
+      tauri: 'Lightweight mobile packaging with low memory usage.',
       react: 'Interactive user interface and all application views.',
       typescript: 'Structured and type-safe logic to prevent UI bugs.',
-      tailwind: 'Visual styling, light/dark themes, and modern accents.',
+      tailwind: 'Visual styling, custom themes, and modern accents.',
     },
   },
   importModal: {

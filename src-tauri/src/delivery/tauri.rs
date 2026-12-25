@@ -949,9 +949,58 @@ async fn fetch_lyrics_for_file(
     Ok(saved.is_some())
 }
 
+async fn scrape_via_android_webview(
+    app: &AppHandle,
+    provider: &'static str,
+    target_url: String,
+) -> Result<playlist_import::ExternalPlaylist, String> {
+    let app_handle = app.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        app_handle.downplay().scrape_playlist(
+            tauri_plugin_downplay::ScrapePlaylistArgs {
+                provider: provider.to_string(),
+                url: target_url,
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("WebView scraper task failed: {e}"))?
+    .map_err(|e| format!("WebView scraper error: {e}"))?;
+
+    if let Some(json) = res.scraped_json {
+        return playlist_import::parse_webview_payload(&json, provider);
+    }
+    Err(res.error.unwrap_or_else(|| match provider {
+        "spotify" => "ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string(),
+        "apple" => "ERR_APPLE_EMPTY".to_string(),
+        _ => "ERR_AMAZON_EMPTY_PLAYLIST".to_string(),
+    }))
+}
+
 #[tauri::command]
-async fn import_external_playlist(url: String) -> Result<playlist_import::ExternalPlaylist, String> {
-    playlist_import::import_external_playlist_url(&url).await
+async fn import_external_playlist(
+    app: AppHandle,
+    url: String,
+) -> Result<playlist_import::ExternalPlaylist, String> {
+    let (source, parsed) = playlist_import::validate_external_playlist_url(&url)?;
+    if source == "amazon" || source == "spotify" {
+        return scrape_via_android_webview(&app, source, parsed.to_string()).await;
+    }
+    let res = playlist_import::import_external_playlist_url(&url).await;
+    if source == "apple" && res.is_err() {
+        if let Ok(pl) = scrape_via_android_webview(&app, "apple", parsed.to_string()).await {
+            return Ok(pl);
+        }
+    }
+    res
+}
+
+#[tauri::command]
+fn parse_scraped_playlist(
+    json: String,
+    source: String,
+) -> Result<playlist_import::ExternalPlaylist, String> {
+    playlist_import::parse_webview_payload(&json, &source)
 }
 
 #[tauri::command]
@@ -1035,6 +1084,7 @@ pub fn run() {
             save_manual_lyrics_for_file,
             fetch_lyrics_for_file,
             import_external_playlist,
+            parse_scraped_playlist,
             parse_playlist_text,
             match_imported_tracks,
             cancel_playlist_import

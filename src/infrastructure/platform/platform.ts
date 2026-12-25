@@ -804,6 +804,20 @@ export class PlatformService {
     throw new Error('Android runtime required');
   }
 
+  public static async parseScrapedPlaylist(
+    json: string,
+    source: string
+  ): Promise<ExternalPlaylist> {
+    if (this.getPlatform() === 'tauri') {
+      try {
+        return await invoke<ExternalPlaylist>('parse_scraped_playlist', { json, source });
+      } catch (err) {
+        throw err instanceof Error ? err : new Error(typeof err === 'string' ? err : String(err));
+      }
+    }
+    throw new Error('Android runtime required');
+  }
+
   public static async parsePlaylistText(
     content: string,
     filename?: string

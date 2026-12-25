@@ -18,6 +18,7 @@ import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
 import { getAdjacentTask } from '../features/player/domain/playerNavigation';
 import { normalizeMediaPathKey } from '../infrastructure/storage/customPlaylists';
 import { extractRawErrorMessage } from '../features/playlist-import/domain/importErrors';
+import { detectExternalPlaylistSource } from '../features/playlist-import/domain/externalPlaylistUrl';
 import { validateMediaUrl } from '../features/analyzer/domain/supportedPlatforms';
 import {
   sanitizePersistedDownloadTask,
@@ -271,6 +272,10 @@ export const MobileApp: React.FC = () => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [currentUrl, setCurrentUrl] = useState('');
+  const [externalImportRequest, setExternalImportRequest] = useState<{
+    url: string;
+    nonce: number;
+  } | null>(null);
   const [filterQuery, setFilterQuery] = useState('');
   const [recentUrls, setRecentUrls] = useState<string[]>(loadRecentUrls);
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
@@ -748,6 +753,25 @@ export const MobileApp: React.FC = () => {
     async (url: string, options?: { noPlaylist?: boolean }) => {
       const trimmed = url.trim();
       if (!trimmed) return;
+
+      if (detectExternalPlaylistSource(trimmed)) {
+        userNavigatedRef.current = true;
+        setCurrentTab('analyzer');
+        setFilterQuery('');
+        setCurrentUrl(trimmed);
+        setRecentUrls((prev) => {
+          const next = [trimmed, ...prev.filter((u) => u !== trimmed)].slice(0, 8);
+          try {
+            localStorage.setItem(RECENT_URLS_KEY, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+        setExternalImportRequest({ url: trimmed, nonce: Date.now() });
+        return;
+      }
+
       const err = validateMediaUrl(trimmed);
       if (!err.valid) {
         showToast(getLoadedTranslation(activeLanguage).analyzer.validationInvalidUrl, 'error');
@@ -1428,6 +1452,8 @@ export const MobileApp: React.FC = () => {
             onCustomTitleChange={setCustomTitle}
             trimState={persistedTrim}
             onTrimStateChange={setPersistedTrim}
+            externalImportRequest={externalImportRequest}
+            onConsumeExternalImport={() => setExternalImportRequest(null)}
           />
         )}
 

@@ -418,7 +418,7 @@ export const ko: TranslationSchema = {
     updateCheckFailed: '지금은 업데이트를 확인할 수 없습니다.',
     techDescriptions: {
       rust: '빠르고 안전하며 효율적인 다운로드를 위한 내부 엔진.',
-      tauri: '낮은 메모리 사용량의 경량 데스크톱 패키징.',
+      tauri: '낮은 메모리 사용량의 경량 모바일 패키징.',
       react: '대화형 사용자 인터페이스 및 모든 앱 화면.',
       typescript: 'UI 버그를 방지하는 구조화되고 타입 안전한 로직.',
       tailwind: '시각적 스타일링, 테마 및 모던한 디자인.',

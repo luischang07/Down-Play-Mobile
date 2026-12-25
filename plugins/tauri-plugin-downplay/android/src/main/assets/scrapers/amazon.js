@@ -7,24 +7,6 @@
   const CLOCK_RE = /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/;
   const COUNT_RE = /(\d[\d,.\s]*)\s+(?:songs?|tracks?|canciones|pistas|titres|titel|brani|m[úu]sicas|曲)/i;
   const API_URL_RE = /music\.a2z\.com|music\.amazon\.|\/api\/|showhome|gettemplate|graphql|playlist|album/i;
-  const AMAZON_TLD_RE = /(?:com|co\.uk|de|fr|it|es|co\.jp|ca|com\.mx|com\.br|com\.au|in|nl|se|pl|sg|ae|sa|com\.tr)$/;
-  function isAmazonApiUrl(rawUrl) {
-    try {
-      const parsed = new URL(rawUrl, location.href);
-      if (parsed.protocol !== "https:") return false;
-      const host = (parsed.hostname || "").toLowerCase();
-      if (!host || host === "__DOWNPLAY_BRIDGE_HOST__") return false;
-      const allowedHost =
-        (host.startsWith("music.amazon.") && AMAZON_TLD_RE.test(host.slice("music.amazon.".length))) ||
-        host === "music.a2z.com" ||
-        host.endsWith(".music.a2z.com") ||
-        (host.includes(".amazon.") && AMAZON_TLD_RE.test(host.slice(host.lastIndexOf(".amazon.") + ".amazon.".length)));
-      if (!allowedHost) return false;
-      return API_URL_RE.test(parsed.href);
-    } catch (_) {
-      return false;
-    }
-  }
   const SKIP_INTERFACE_RE = /shoveler|carousel|horizontalitem|squareitem|banner|upsell|dialog|modal|nav|button|header/i;
   const TRACK_INTERFACE_RE = /imagerow|textrow|track|song|playlistitem|tablerow/i;
 
@@ -359,7 +341,7 @@
         const reqUrl = typeof input === "string" ? input : (input && (input.url || input.href)) || String(input || "");
         let reqHeaders = {};
         let directBodyPromise = null;
-        if (isAmazonApiUrl(reqUrl)) {
+        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) {
           try {
             reqHeaders = headersToPlainObject((init && init.headers) || (input && input.headers));
             if (init && typeof init.body === "string") {
@@ -371,7 +353,7 @@
         }
 
         const promise = origFetch.apply(this, arguments);
-        if (isAmazonApiUrl(reqUrl)) {
+        if (API_URL_RE.test(reqUrl) && !reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) {
           promise.then((resp) => {
             try {
               if (!resp || typeof resp.clone !== "function") return;
@@ -420,7 +402,7 @@
         this.addEventListener("load", () => {
           try {
             const reqUrl = this.__dpUrl || "";
-            if (!isAmazonApiUrl(reqUrl)) return;
+            if (!API_URL_RE.test(reqUrl) || reqUrl.includes("__DOWNPLAY_BRIDGE_HOST__")) return;
             if (this.responseType === "json" && this.response) {
               inspectApiJson(this.response);
             } else if ((!this.responseType || this.responseType === "text") && typeof this.responseText === "string") {
@@ -797,7 +779,7 @@
       error: errorCode || null
     };
 
-    __dpSendBridgePayload(NONCE, payload);
+    window.__dpSendBridgePayload(NONCE, payload);
   }
 
   const startedAt = Date.now();

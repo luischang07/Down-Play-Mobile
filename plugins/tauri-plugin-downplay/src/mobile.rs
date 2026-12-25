@@ -91,6 +91,12 @@ impl<R: Runtime> DownPlay<R> {
             .map_err(Into::into)
     }
 
+    pub fn scrape_playlist(&self, payload: ScrapePlaylistArgs) -> Result<ScrapePlaylistResult> {
+        self.0
+            .run_mobile_plugin("scrapePlaylist", payload)
+            .map_err(Into::into)
+    }
+
     pub fn clear_login_browser_data(&self) -> Result<()> {
         self.0
             .run_mobile_plugin("clearLoginBrowserData", serde_json::json!({}))

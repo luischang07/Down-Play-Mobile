@@ -968,11 +968,14 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                               const loginTarget =
                                 detectExternalPlaylistSource(cleanUrl) === prov ? cleanUrl : '';
                               PlatformService.openLoginBrowser(prov, loginTarget)
-                                .then((res) => {
+                                .then(async (res) => {
                                   if (res.success && res.scrapedJson) {
                                     try {
-                                      const parsed = JSON.parse(res.scrapedJson) as ExternalPlaylist;
-                                      if (parsed && Array.isArray(parsed.tracks)) {
+                                      const parsed = await PlatformService.parseScrapedPlaylist(
+                                        res.scrapedJson,
+                                        prov
+                                      );
+                                      if (parsed && Array.isArray(parsed.tracks) && parsed.tracks.length > 0) {
                                         setPlaylist(parsed);
                                         setFolderName(sanitizeFolderName(parsed.title));
                                         setSelectedIndices(new Set(parsed.tracks.map((_, idx) => idx)));
@@ -980,8 +983,11 @@ export const PlaylistImportModal: React.FC<PlaylistImportModalProps> = ({
                                         runMatching(parsed, matchMode);
                                         return;
                                       }
-                                    } catch {
-                                      // fall back to handleLoadUrl
+                                    } catch (parseErr) {
+                                      setSourceError(
+                                        extractRawErrorMessage(parseErr, 'ERR_GENERIC_IMPORT')
+                                      );
+                                      return;
                                     }
                                   }
                                   if (res.success && detectExternalPlaylistSource(cleanUrl)) {

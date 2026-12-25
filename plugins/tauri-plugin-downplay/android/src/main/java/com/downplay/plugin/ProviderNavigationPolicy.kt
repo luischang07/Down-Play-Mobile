@@ -107,6 +107,40 @@ object ProviderNavigationPolicy {
         }
     }
 
+    /**
+     * Returns true when a navigation target represents a sign-in / auth wall for the provider.
+     */
+    fun isAuthRedirectUrl(provider: String, url: String): Boolean {
+        val uri = try {
+            URI(url)
+        } catch (_: Exception) {
+            return false
+        }
+        val host = uri.host?.lowercase() ?: return false
+        val pathLower = uri.path?.lowercase() ?: ""
+        return when (provider.lowercase()) {
+            "spotify" -> host == "accounts.spotify.com"
+            "apple" -> host in APPLE_AUTH_HOSTS
+            "amazon" -> isAmazonOrAuthHost(host) && (
+                pathLower.contains("/ap/signin") ||
+                    pathLower.contains("/signin") ||
+                    pathLower.contains("/ax/claim") ||
+                    host == "na.account.amazon.com" ||
+                    host == "eu.account.amazon.com"
+                )
+            else -> false
+        }
+    }
+
+    fun scraperAllowedOrigins(provider: String): Set<String> {
+        return when (provider.lowercase()) {
+            "spotify" -> setOf("https://open.spotify.com")
+            "apple" -> setOf("https://music.apple.com")
+            "amazon" -> AMAZON_TLDS.map { "https://music.amazon.$it" }.toSet()
+            else -> emptySet()
+        }
+    }
+
     private fun isYouTubeOrGoogleAuthHost(host: String): Boolean {
         return host in YOUTUBE_HOSTS ||
             isGoogleAuthHost(host) ||

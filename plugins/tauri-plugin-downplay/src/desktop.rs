@@ -81,6 +81,10 @@ impl<R: Runtime> DownPlay<R> {
         Err(Error::Message("Login browser requires Android runtime".into()))
     }
 
+    pub fn scrape_playlist(&self, _payload: ScrapePlaylistArgs) -> Result<ScrapePlaylistResult> {
+        Err(Error::Message("WebView scraper requires Android runtime".into()))
+    }
+
     pub fn clear_login_browser_data(&self) -> Result<()> {
         Ok(())
     }

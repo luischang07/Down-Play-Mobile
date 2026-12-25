@@ -424,10 +424,10 @@ export const es: TranslationSchema = {
     updateCheckFailed: 'No se pudo comprobar actualizaciones ahora.',
     techDescriptions: {
       rust: 'Motor interno para descargas rápidas, seguras y eficientes.',
-      tauri: 'Empaquetado ligero de la aplicación de escritorio sin consumir mucha memoria.',
+      tauri: 'Empaquetado ligero de la aplicación móvil sin consumir mucha memoria.',
       react: 'Construcción de toda la interfaz interactiva y sus vistas.',
       typescript: 'Lógica ordenada y segura para evitar errores en la interfaz.',
-      tailwind: 'Estilos visuales, temas claro/oscuro y acentos modernos.',
+      tailwind: 'Estilos visuales, temas personalizables y acentos modernos.',
     },
   },
   importModal: {

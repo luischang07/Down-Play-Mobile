@@ -3,6 +3,7 @@ import { AnimatePresence, m } from 'motion/react';
 import { Search, ArrowRight, X, Clock } from 'lucide-react';
 import { ActiveTab } from '../shared/types';
 import { getSearchBarMode, extractFirstHttpUrl } from './searchContext';
+import { detectExternalPlaylistSource } from '../features/playlist-import/domain/externalPlaylistUrl';
 import { useLanguage } from '../app/providers/LanguageContext';
 import { MarqueeText } from '../shared/ui/MarqueeText';
 
@@ -254,6 +255,19 @@ export const ContextSearchBar: React.FC<ContextSearchBarProps> = ({
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 submitCurrent();
+              }
+            }}
+            onPaste={(e) => {
+              if (!isAnalyze) return;
+              const pasted = e.clipboardData?.getData('text')?.trim();
+              if (!pasted) return;
+              const extracted = extractFirstHttpUrl(pasted) ?? pasted;
+              if (detectExternalPlaylistSource(extracted)) {
+                e.preventDefault();
+                onUrlChange(extracted);
+                onAnalyzeUrl(extracted);
+                setFocused(false);
+                inputRef.current?.blur();
               }
             }}
             onChange={(e) => {

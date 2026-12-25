@@ -19,6 +19,7 @@ import {
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { isSupportedAutoPasteUrl } from '../domain/supportedPlatforms';
+import { detectExternalPlaylistSource } from '../../playlist-import/domain/externalPlaylistUrl';
 import { extractVideoQualityOptions, resolveAvailableQuality } from '../domain/videoQuality';
 import { buildPlaylistQualityOptions, hasVideoAndPlaylistParams, sanitizeFolderName } from '../domain/playlist';
 import { formatDuration, validateClipSeconds } from '../domain/timeRange';
@@ -149,6 +150,8 @@ interface AnalyzerViewProps {
   onCustomTitleChange: (t: string) => void;
   trimState: PersistedTrimState;
   onTrimStateChange: (next: PersistedTrimState) => void;
+  externalImportRequest?: { url: string; nonce: number } | null;
+  onConsumeExternalImport?: () => void;
 }
 
 export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
@@ -173,7 +176,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   customTitle,
   onCustomTitleChange,
   trimState,
-  onTrimStateChange
+  onTrimStateChange,
+  externalImportRequest,
+  onConsumeExternalImport
 }) => {
   const { language, t } = useLanguage();
   const clipboardCopy = CLIPBOARD_BANNER_COPY[language] || CLIPBOARD_BANNER_COPY.en;
@@ -197,6 +202,13 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       setImportModalMounted(true);
     }
   }, [showImportModal, importModalMounted]);
+
+  useEffect(() => {
+    if (!externalImportRequest?.url) return;
+    setImportInitialUrl(externalImportRequest.url);
+    setShowImportModal(true);
+    onConsumeExternalImport?.();
+  }, [externalImportRequest, onConsumeExternalImport]);
 
   const isPlaylist = Boolean(metadata?.isPlaylist && metadata?.entries);
   const canPreviewYouTube = !isPlaylist && isValidYouTubePreview(currentUrl || inputUrl, metadata?.id);
@@ -277,7 +289,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         const extracted = extractFirstHttpUrl(text || '') ?? text?.trim();
         if (
           extracted &&
-          isSupportedAutoPasteUrl(extracted) &&
+          (isSupportedAutoPasteUrl(extracted) || Boolean(detectExternalPlaylistSource(extracted))) &&
           !seenAutoPastedUrls.has(extracted) &&
           extracted !== currentUrl.trim() &&
           extracted !== inputUrl.trim()

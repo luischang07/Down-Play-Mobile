@@ -418,7 +418,7 @@ export const zh: TranslationSchema = {
     updateCheckFailed: '暂时无法检查更新。',
     techDescriptions: {
       rust: '用于快速、安全、高效下载的内部引擎。',
-      tauri: '低内存占用的轻量级桌面打包框架。',
+      tauri: '低内存占用的轻量级移动打包框架。',
       react: '交互式用户界面与所有应用视图。',
       typescript: '结构化且类型安全的逻辑，防止界面错误。',
       tailwind: '视觉样式、主题系统与现代界面设计。',

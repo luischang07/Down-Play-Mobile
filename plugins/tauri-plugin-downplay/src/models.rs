@@ -124,6 +124,20 @@ pub struct LoginBrowserArgs {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScrapePlaylistArgs {
+    pub provider: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrapePlaylistResult {
+    pub scraped_json: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LoginBrowserResult {
     pub success: bool,
     pub cancelled: bool,

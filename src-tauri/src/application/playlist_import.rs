@@ -1095,6 +1095,319 @@ pub async fn import_external_playlist_url(raw_url: &str) -> Result<ExternalPlayl
     }
 }
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ScrapedTrack {
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration: Option<serde_json::Value>,
+    cover_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScrapedPayload {
+    title: Option<String>,
+    cover_url: Option<String>,
+    header_artist: Option<String>,
+    total_tracks_hint: Option<usize>,
+    #[serde(default)]
+    dom_tracks: Vec<ScrapedTrack>,
+    #[serde(default)]
+    api_tracks: Vec<ScrapedTrack>,
+    error: Option<String>,
+}
+
+fn provider_error_prefix(source: &str) -> &'static str {
+    match source {
+        "apple" => "APPLE",
+        "spotify" => "SPOTIFY",
+        _ => "AMAZON",
+    }
+}
+
+fn clean_scraped_playlist_title(raw: Option<&str>, source: &str) -> String {
+    let mut title = raw
+        .map(decode_html_entities_basic)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let lower = title.to_ascii_lowercase();
+    for suffix in [
+        " on amazon music",
+        " en amazon music",
+        " - amazon music",
+        " | amazon music",
+        " sur amazon music",
+        " auf amazon music",
+        " su amazon music",
+        " no amazon music",
+        " - apple music",
+        " on apple music",
+        " en apple music",
+    ] {
+        if lower.ends_with(suffix) {
+            let cut = title.len().saturating_sub(suffix.len());
+            title.truncate(cut);
+            title = title.trim().to_string();
+            break;
+        }
+    }
+    match source {
+        "apple" => {
+            if title.is_empty() || title.eq_ignore_ascii_case("apple music") {
+                "Apple Music Playlist".to_string()
+            } else {
+                title
+            }
+        }
+        "spotify" => {
+            if title.is_empty() || title.eq_ignore_ascii_case("spotify") {
+                "Spotify Playlist".to_string()
+            } else {
+                title
+            }
+        }
+        _ => {
+            if title.is_empty() || title.eq_ignore_ascii_case("amazon music") {
+                "Amazon Music Playlist".to_string()
+            } else {
+                title
+            }
+        }
+    }
+}
+
+fn clean_https_url(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| s.starts_with("https://"))
+        .map(|s| s.to_string())
+}
+
+fn parse_scraped_duration(val: Option<&serde_json::Value>) -> Option<f64> {
+    let val = val?;
+    let secs = if let Some(num) = val.as_f64() {
+        if num > 3600.0 { num / 1000.0 } else { num }
+    } else if let Some(s) = val.as_str() {
+        parse_clock_duration(s)?
+    } else {
+        return None;
+    };
+    if secs.is_finite() && (5.0..=3600.0).contains(&secs) {
+        Some(secs)
+    } else {
+        None
+    }
+}
+
+fn is_ui_chrome_title(title_lower: &str) -> bool {
+    matches!(
+        title_lower,
+        "play"
+            | "shuffle"
+            | "sign in"
+            | "iniciar sesión"
+            | "reproducir"
+            | "aleatorio"
+            | "add to library"
+            | "share"
+            | "compartir"
+            | "more options"
+            | "amazon music"
+    )
+}
+
+fn normalize_scraped_tracks(
+    raw: &[ScrapedTrack],
+    fallback_artist: Option<&str>,
+    fallback_cover: Option<&str>,
+) -> Vec<ImportedTrack> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut seen = HashSet::new();
+
+    for item in raw {
+        if out.len() >= MAX_IMPORTED_TRACKS {
+            break;
+        }
+        let title = decode_html_entities_basic(&item.title);
+        if title.is_empty() {
+            continue;
+        }
+        let mut artist = item
+            .artist
+            .as_deref()
+            .map(decode_html_entities_basic)
+            .unwrap_or_default();
+        let duration_secs = parse_scraped_duration(item.duration.as_ref());
+
+        if artist.is_empty()
+            && duration_secs.is_none()
+            && is_ui_chrome_title(&title.to_ascii_lowercase())
+        {
+            continue;
+        }
+
+        if artist.is_empty() {
+            if let Some(fallback) = fallback_artist {
+                artist = fallback.to_string();
+            }
+        }
+
+        let album = item
+            .album
+            .as_deref()
+            .map(decode_html_entities_basic)
+            .filter(|s| !s.is_empty());
+        let cover_url = clean_https_url(item.cover_url.as_deref())
+            .or_else(|| fallback_cover.map(|s| s.to_string()));
+
+        let key = format!(
+            "{}|{}",
+            artist.to_ascii_lowercase(),
+            title.to_ascii_lowercase()
+        );
+        if seen.insert(key) {
+            out.push(ImportedTrack {
+                title,
+                artist,
+                album,
+                duration_secs,
+                cover_url,
+                isrc: None,
+            });
+        }
+    }
+
+    out
+}
+
+fn enrich_scraped_tracks(primary: &mut [ImportedTrack], secondary: &[ImportedTrack]) {
+    if primary.is_empty() || secondary.is_empty() {
+        return;
+    }
+    let mut lookup: HashMap<String, &ImportedTrack> = HashMap::with_capacity(secondary.len());
+    let mut title_lookup: HashMap<String, Option<&ImportedTrack>> =
+        HashMap::with_capacity(secondary.len());
+    for track in secondary {
+        let title_lower = track.title.to_ascii_lowercase();
+        let key = format!("{}|{}", track.artist.to_ascii_lowercase(), title_lower);
+        lookup.entry(key).or_insert(track);
+        if !track.artist.trim().is_empty() {
+            title_lookup
+                .entry(title_lower)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(track));
+        }
+    }
+
+    for track in primary.iter_mut() {
+        let title_lower = track.title.to_ascii_lowercase();
+        let key = format!("{}|{}", track.artist.to_ascii_lowercase(), title_lower);
+        let matched = lookup.get(&key).copied().or_else(|| {
+            if track.artist.trim().is_empty() {
+                title_lookup.get(&title_lower).and_then(|slot| *slot)
+            } else {
+                None
+            }
+        });
+        if let Some(other) = matched {
+            if track.artist.trim().is_empty() && !other.artist.trim().is_empty() {
+                track.artist = other.artist.clone();
+            }
+            if track.duration_secs.is_none() {
+                track.duration_secs = other.duration_secs;
+            }
+            if track.album.is_none() {
+                track.album = other.album.clone();
+            }
+            if track.cover_url.is_none() {
+                track.cover_url = other.cover_url.clone();
+            }
+        }
+    }
+}
+
+pub fn parse_webview_payload(raw_json: &str, source: &str) -> Result<ExternalPlaylist, String> {
+    let err_prefix = provider_error_prefix(source);
+    let payload: ScrapedPayload = serde_json::from_str(raw_json)
+        .map_err(|e| format!("ERR_{err_prefix}_PARSE_FAILED: {e}"))?;
+
+    let title = clean_scraped_playlist_title(payload.title.as_deref(), source);
+    let cover_url = clean_https_url(payload.cover_url.as_deref());
+    let header_artist = payload
+        .header_artist
+        .as_deref()
+        .map(decode_html_entities_basic)
+        .filter(|s| !s.is_empty());
+
+    let mut dom_tracks = normalize_scraped_tracks(
+        &payload.dom_tracks,
+        header_artist.as_deref(),
+        cover_url.as_deref(),
+    );
+    let mut api_tracks = normalize_scraped_tracks(
+        &payload.api_tracks,
+        header_artist.as_deref(),
+        cover_url.as_deref(),
+    );
+
+    let api_with_artist = api_tracks
+        .iter()
+        .filter(|t| !t.artist.trim().is_empty())
+        .count();
+    let dom_with_artist = dom_tracks
+        .iter()
+        .filter(|t| !t.artist.trim().is_empty())
+        .count();
+
+    let tracks = if !dom_tracks.is_empty() && api_tracks.is_empty() {
+        dom_tracks
+    } else if dom_tracks.is_empty() && !api_tracks.is_empty() {
+        api_tracks
+    } else if api_tracks.len() > dom_tracks.len()
+        || (api_tracks.len() == dom_tracks.len() && api_with_artist >= dom_with_artist)
+    {
+        enrich_scraped_tracks(&mut api_tracks, &dom_tracks);
+        api_tracks
+    } else {
+        enrich_scraped_tracks(&mut dom_tracks, &api_tracks);
+        dom_tracks
+    };
+
+    if tracks.is_empty() {
+        if source == "apple" {
+            if payload.error.as_deref() == Some("AUTH_REQUIRED") {
+                return Err("ERR_APPLE_AUTH_REQUIRED".to_string());
+            }
+            return Err("ERR_APPLE_EMPTY".to_string());
+        }
+        if source == "spotify" {
+            if payload.error.as_deref() == Some("AUTH_REQUIRED") {
+                return Err("ERR_SPOTIFY_AUTH_REQUIRED".to_string());
+            }
+            return Err("ERR_SPOTIFY_PRIVATE_OR_EMPTY".to_string());
+        }
+        if payload.error.as_deref() == Some("AUTH_REQUIRED") {
+            return Err("ERR_AMAZON_AUTH_REQUIRED".to_string());
+        }
+        return Err("ERR_AMAZON_EMPTY_PLAYLIST".to_string());
+    }
+
+    let truncated = payload
+        .total_tracks_hint
+        .and_then(|hint| (hint > tracks.len().saturating_add(2)).then_some(true));
+
+    Ok(ExternalPlaylist {
+        source: source.to_string(),
+        title,
+        cover_url,
+        tracks,
+        truncated,
+        total_tracks_hint: payload.total_tracks_hint,
+    })
+}
+
 fn normalized_tokens(raw: &str) -> Vec<String> {
     let lower = raw.to_lowercase();
     let multi: Vec<String> = lower
