@@ -12,7 +12,7 @@ import { LongPressTooltip } from '../shared/ui/LongPressTooltip';
 import { RubberBandEffect } from '../shared/ui/RubberBandEffect';
 import { AnalyzerView, PersistedTrimState } from '../features/analyzer/ui/AnalyzerView';
 import type { RepeatMode } from '../shared/types';
-import { PlatformService, DownloadProgressEvent, EngineStatusInfo } from '../infrastructure/platform/platform';
+import { PlatformService, DownloadProgressEvent, EngineStatusInfo, AppUpdateHandle } from '../infrastructure/platform/platform';
 import { DownloadEmaTracker, computeQueueMetrics } from '../features/queue/domain/downloadEma';
 import { saveMediaIsMusic } from '../infrastructure/storage/playbackProgress';
 import { getAdjacentTask } from '../features/player/domain/playerNavigation';
@@ -593,7 +593,53 @@ export const MobileApp: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  // Auto-update: check GitHub on launch, download in background, then open the system installer
+  const [appUpdateBanner, setAppUpdateBanner] = useState<{
+    version: string;
+    status: 'downloading' | 'ready' | 'error';
+    percent: number | null;
+    error?: string;
+    handle: AppUpdateHandle;
+  } | null>(null);
+
+  const runMobileUpdateInstall = useCallback(async (handle: AppUpdateHandle) => {
+    setAppUpdateBanner({
+      version: handle.version,
+      status: 'downloading',
+      percent: 0,
+      handle,
+    });
+    try {
+      await handle.downloadAndInstall((pct) => {
+        setAppUpdateBanner((prev) =>
+          prev && prev.version === handle.version
+            ? { ...prev, status: 'downloading', percent: pct }
+            : prev
+        );
+      });
+      try {
+        localStorage.setItem('downplay_auto_update_attempt', handle.version);
+      } catch {
+        // ignore
+      }
+      setAppUpdateBanner({
+        version: handle.version,
+        status: 'ready',
+        percent: 100,
+        handle,
+      });
+    } catch (err: unknown) {
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+      setAppUpdateBanner({
+        version: handle.version,
+        status: 'error',
+        percent: null,
+        error: msg || getLoadedTranslation(activeLanguageRef.current).about.updateCheckFailed,
+        handle,
+      });
+    }
+  }, []);
+
+  // Auto-update: check GitHub on launch, show live progress banner, download APK, and open installer
   useEffect(() => {
     if (!GITHUB_REPO || PlatformService.getPlatform() !== 'tauri') return;
     let cancelled = false;
@@ -613,23 +659,16 @@ export const MobileApp: React.FC = () => {
           // ignore
         }
         if (attempted === update.version) return;
-        try {
-          localStorage.setItem('downplay_auto_update_attempt', update.version);
-        } catch {
-          // ignore
-        }
-        const tr = getLoadedTranslation(activeLanguageRef.current);
-        showToast(tr.about.updateAvailable(update.version), 'success', 4000);
-        await update.downloadAndInstall();
+        void runMobileUpdateInstall(update);
       } catch {
-        // Silent: manual check remains available in About
+        // Silent network check failure; manual check remains available in About
       }
-    }, 6000);
+    }, 4500);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [showToast]);
+  }, [runMobileUpdateInstall]);
 
   // Mark app as opened and, for returning users, open directly on Library when media exists
   useEffect(() => {
@@ -1511,6 +1550,53 @@ export const MobileApp: React.FC = () => {
         onDeleteRecentUrl={handleDeleteRecentUrl}
         miniPlayerStrip={playbackSession ? miniPlayerStrip : null}
       >
+        {appUpdateBanner && (
+          <div className="mx-3 mt-2 mb-1 p-3 rounded-xl border border-emerald-500/35 bg-emerald-500/12 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1 text-xs font-medium text-[var(--text-primary)] truncate">
+                {appUpdateBanner.status === 'downloading'
+                  ? getLoadedTranslation(activeLanguage).about.downloadingUpdate(appUpdateBanner.percent)
+                  : appUpdateBanner.status === 'ready'
+                    ? getLoadedTranslation(activeLanguage).about.updateAvailable(appUpdateBanner.version)
+                    : appUpdateBanner.error || getLoadedTranslation(activeLanguage).about.updateCheckFailed}
+              </div>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                {appUpdateBanner.status !== 'downloading' && (
+                  <button
+                    type="button"
+                    onClick={() => void runMobileUpdateInstall(appUpdateBanner.handle)}
+                    className="btn-action-primary px-3 py-1 text-xs font-semibold"
+                  >
+                    {getLoadedTranslation(activeLanguage).about.installUpdate}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      localStorage.setItem('downplay_auto_update_attempt', appUpdateBanner.version);
+                    } catch {
+                      // ignore
+                    }
+                    setAppUpdateBanner(null);
+                  }}
+                  aria-label={getLoadedTranslation(activeLanguage).common.close}
+                  className="px-1.5 py-0.5 rounded-md text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            {appUpdateBanner.status === 'downloading' && (
+              <div className="h-1.5 w-full rounded-full bg-black/20 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-[width] duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, appUpdateBanner.percent ?? 10))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
         <m.div
           key={currentTab}
           initial={reducedMotion ? false : { opacity: 0 }}

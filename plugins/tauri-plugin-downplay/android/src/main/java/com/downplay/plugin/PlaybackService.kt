@@ -435,15 +435,24 @@ class PlaybackService : MediaSessionService() {
         }
         val allowedRoots = listOfNotNull(
             File(filesDir, "thumbs"),
+            File(filesDir, "$packageName/thumbs"),
+            File(cacheDir, "thumbs"),
             cacheDir,
             getExternalFilesDir(null),
             MediaStoreBridge.privateMediaDir(this),
             MediaStoreBridge.publicMusicDir(),
             MediaStoreBridge.publicMoviesDir()
         )
-        return allowedRoots.any { root ->
-            runCatching { MediaStoreBridge.isWithinDirectory(canonical, root) }.getOrDefault(false)
+        if (allowedRoots.any { root ->
+                runCatching { MediaStoreBridge.isWithinDirectory(canonical, root) }.getOrDefault(false)
+            }) {
+            return true
         }
+        // Fallback: allow any image file inside app-private filesDir except cookies/databases
+        val inFilesDir = runCatching { MediaStoreBridge.isWithinDirectory(canonical, filesDir) }.getOrDefault(false)
+        if (!inFilesDir) return false
+        val rel = canonical.path.removePrefix(filesDir.canonicalPath)
+        return !rel.startsWith("/cookies") && !rel.startsWith("/databases")
     }
 
     private fun maybeLoadArtwork(url: String?) {
@@ -661,6 +670,7 @@ class PlaybackService : MediaSessionService() {
         private var artist: String = ""
         private var artworkUri: Uri? = null
         private var artworkData: ByteArray? = null
+        private var artworkRevision: Long = 0L
         private var durationMs: Long = 0L
         private var positionMs: Long = 0L
         private var snapshotElapsedMs: Long = SystemClock.elapsedRealtime()
@@ -678,6 +688,7 @@ class PlaybackService : MediaSessionService() {
 
         fun updateArtwork(bytes: ByteArray?) {
             this.artworkData = bytes
+            this.artworkRevision += 1L
             invalidateState()
         }
 
@@ -732,8 +743,9 @@ class PlaybackService : MediaSessionService() {
                 }
                 .build()
 
-            val mediaItemData = MediaItemData.Builder("downplay-current")
-                .setMediaItem(MediaItem.Builder().setMediaId("downplay-current").setMediaMetadata(metadata).build())
+            val itemUid = "downplay-$title-$artist-$artworkRevision"
+            val mediaItemData = MediaItemData.Builder(itemUid)
+                .setMediaItem(MediaItem.Builder().setMediaId(itemUid).setMediaMetadata(metadata).build())
                 .setMediaMetadata(metadata)
                 .setDurationUs(if (durationMs > 0) durationMs * 1000L else androidx.media3.common.C.TIME_UNSET)
                 .build()
@@ -750,6 +762,7 @@ class PlaybackService : MediaSessionService() {
                 .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackState(Player.STATE_READY)
                 .setPlaylist(listOf(mediaItemData))
+                .setPlaylistMetadata(metadata)
                 .setCurrentMediaItemIndex(0)
                 .setContentPositionMs(posSupplier)
                 .build()

@@ -743,9 +743,15 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
     const vid = videoRef.current;
     const w = !isAudio && vid && vid.videoWidth > 0 ? vid.videoWidth : 16;
     const h = !isAudio && vid && vid.videoHeight > 0 ? vid.videoHeight : 9;
+    // Paint the opaque PiP backdrop BEFORE Android shrinks the activity so
+    // underlying app views never flash through during the PiP transition.
+    setIsSystemPip(true);
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
     const entered = await PlatformService.enterSystemPip(w, h);
-    if (entered) {
-      setIsSystemPip(true);
+    if (!entered) {
+      setIsSystemPip(false);
     }
   }, [isAudio]);
 
@@ -958,6 +964,8 @@ export const PlayerHost: React.FC<PlayerHostProps> = ({
                 <img
                   src={task.thumbnail}
                   alt={task.title}
+                  loading="eager"
+                  decoding="sync"
                   className="w-full h-full object-cover"
                 />
               ) : (

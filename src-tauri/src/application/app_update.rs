@@ -134,14 +134,18 @@ pub async fn download(app: &AppHandle, url: &str, version: &str) -> Result<PathB
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let final_name = format!("DownPlay-{safe_version}.apk");
+    let final_path = dir.join(&final_name);
+    let part_path = dir.join(format!("DownPlay-{safe_version}.apk.part"));
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
-            let _ = std::fs::remove_file(entry.path());
+            let p = entry.path();
+            if p.file_name().and_then(|n| n.to_str()) != Some(final_name.as_str()) {
+                let _ = std::fs::remove_file(p);
+            }
         }
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let final_path = dir.join(format!("DownPlay-{safe_version}.apk"));
-    let part_path = dir.join(format!("DownPlay-{safe_version}.apk.part"));
 
     let mut resp = client()?
         .get(url)
@@ -154,6 +158,14 @@ pub async fn download(app: &AppHandle, url: &str, version: &str) -> Result<PathB
     let total = resp.content_length().unwrap_or(0);
     if total > MAX_APK_BYTES {
         return Err("Update file is too large".into());
+    }
+    if final_path.is_file() {
+        let existing_len = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+        if (total > 0 && existing_len == total) || (total == 0 && existing_len > 1_000_000) {
+            let _ = app.emit(PROGRESS_EVENT, 100i64);
+            return Ok(final_path);
+        }
+        let _ = std::fs::remove_file(&final_path);
     }
     let mut file = std::fs::File::create(&part_path).map_err(|e| e.to_string())?;
     let mut received: u64 = 0;
