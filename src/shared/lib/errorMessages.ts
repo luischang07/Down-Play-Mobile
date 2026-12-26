@@ -314,7 +314,18 @@ export function classifyAppError(raw: string, sourceUrl?: string): AppErrorCode 
     lower.includes('members-only') ||
     lower.includes('confirm your age') ||
     lower.includes('sign in to youtube') ||
-    lower.includes('login required')
+    lower.includes('login required') ||
+    lower.includes('log in for access') ||
+    lower.includes('not be comfortable for some audiences') ||
+    lower.includes('use --cookies-from-browser') ||
+    lower.includes('use --cookies for the authentication') ||
+    lower.includes('sign in to view') ||
+    lower.includes('must be logged in') ||
+    lower.includes('account required') ||
+    lower.includes('private account') ||
+    lower.includes('private post') ||
+    lower.includes('age-restricted') ||
+    lower.includes('requires authentication')
   ) {
     return nonYouTube ? 'ERR_AUTH_REQUIRED' : 'ERR_YT_AUTH_REQUIRED';
   }
@@ -400,4 +411,131 @@ export function localizeAppError(
   }
 
   return dict[fallbackCode];
+}
+
+export interface AuthPromptTarget {
+  domain: string;
+  label: string;
+  loginUrl: string;
+}
+
+const KNOWN_SITE_AUTH: readonly {
+  match: (host: string) => boolean;
+  domain: string;
+  label: string;
+  loginUrl: string;
+}[] = [
+  {
+    match: (h) => h === 'youtu.be' || h === 'youtube.com' || h.endsWith('.youtube.com'),
+    domain: 'youtube.com',
+    label: 'YouTube',
+    loginUrl: 'https://accounts.google.com/ServiceLogin?service=youtube',
+  },
+  {
+    match: (h) => h === 'tiktok.com' || h.endsWith('.tiktok.com'),
+    domain: 'tiktok.com',
+    label: 'TikTok',
+    loginUrl: 'https://www.tiktok.com/login',
+  },
+  {
+    match: (h) => h === 'instagram.com' || h.endsWith('.instagram.com'),
+    domain: 'instagram.com',
+    label: 'Instagram',
+    loginUrl: 'https://www.instagram.com/accounts/login/',
+  },
+  {
+    match: (h) => h === 'x.com' || h.endsWith('.x.com') || h === 'twitter.com' || h.endsWith('.twitter.com'),
+    domain: 'x.com',
+    label: 'X',
+    loginUrl: 'https://x.com/i/flow/login',
+  },
+  {
+    match: (h) => h === 'fb.watch' || h === 'facebook.com' || h.endsWith('.facebook.com'),
+    domain: 'facebook.com',
+    label: 'Facebook',
+    loginUrl: 'https://www.facebook.com/login/',
+  },
+  {
+    match: (h) => h === 'reddit.com' || h.endsWith('.reddit.com'),
+    domain: 'reddit.com',
+    label: 'Reddit',
+    loginUrl: 'https://www.reddit.com/login/',
+  },
+  {
+    match: (h) => h === 'twitch.tv' || h.endsWith('.twitch.tv'),
+    domain: 'twitch.tv',
+    label: 'Twitch',
+    loginUrl: 'https://www.twitch.tv/login',
+  },
+  {
+    match: (h) => h === 'vimeo.com' || h.endsWith('.vimeo.com'),
+    domain: 'vimeo.com',
+    label: 'Vimeo',
+    loginUrl: 'https://vimeo.com/log_in',
+  },
+];
+
+function extractRootDomain(host: string): string {
+  const parts = host.split('.').filter(Boolean);
+  if (parts.length <= 2) return host;
+  return parts.slice(-2).join('.');
+}
+
+function isAuthErrorCode(code: AppErrorCode | null): boolean {
+  return (
+    code === 'ERR_AUTH_REQUIRED' ||
+    code === 'ERR_YT_AUTH_REQUIRED' ||
+    code === 'ERR_YT_BLOCKED' ||
+    code === 'ERR_FORBIDDEN' ||
+    code === 'ERR_COOKIE_LOCKED'
+  );
+}
+
+export function detectAuthPromptTarget(
+  rawError: string,
+  sourceUrl?: string
+): AuthPromptTarget | null {
+  if (!sourceUrl || !sourceUrl.trim()) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(sourceUrl.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host) return null;
+
+  const code = classifyAppError(rawError, sourceUrl);
+  const lower = rawError.toLowerCase();
+  const isLocalizedAuth =
+    isAuthErrorCode(code) ||
+    lower.includes('inicia sesión') ||
+    lower.includes('iniciar sesión') ||
+    lower.includes('sign in') ||
+    lower.includes('log in') ||
+    lower.includes('faça login') ||
+    lower.includes('connectez-vous') ||
+    lower.includes('ログイン') ||
+    lower.includes('로그인') ||
+    lower.includes('登录') ||
+    lower.includes('साइन इन') ||
+    lower.includes('تسجيل الدخول');
+
+  if (!isLocalizedAuth) return null;
+
+  for (const known of KNOWN_SITE_AUTH) {
+    if (known.match(host)) {
+      return { domain: known.domain, label: known.label, loginUrl: known.loginUrl };
+    }
+  }
+
+  const root = extractRootDomain(host);
+  const base = root.split('.')[0] || host;
+  const label = base.charAt(0).toUpperCase() + base.slice(1);
+  return {
+    domain: root,
+    label,
+    loginUrl: `https://${host}/`,
+  };
 }

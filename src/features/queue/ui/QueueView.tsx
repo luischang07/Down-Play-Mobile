@@ -3,7 +3,12 @@ import { m } from 'motion/react';
 import { DownloadTask } from '../../../shared/types';
 import { computeQueueMetrics } from '../domain/downloadEma';
 import { useLanguage } from '../../../app/providers/LanguageContext';
-import { localizeAppError } from '../../../shared/lib/errorMessages';
+import {
+  AuthPromptTarget,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../../../shared/lib/errorMessages';
+import { MOBILE_SETTINGS_I18N } from '../../../shared/i18n/mobileSettingsI18n';
 import { TitleTooltip } from '../../../shared/ui/TitleTooltip';
 import { SegmentedPills } from '../../../shared/ui/SegmentedPills';
 import {
@@ -21,7 +26,8 @@ import {
   RotateCw,
   ChevronsUp,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  LogIn
 } from 'lucide-react';
 
 interface QueueViewProps {
@@ -46,6 +52,7 @@ interface QueueViewProps {
   onOpenLocation: (filePath?: string) => void;
   onPlayMedia: (task: DownloadTask, playlist?: DownloadTask[]) => void;
   onGoToAnalyzer?: () => void;
+  onSignInAndRetry?: (task: DownloadTask, target: AuthPromptTarget) => void;
 }
 
 interface QueueTaskRowProps {
@@ -63,6 +70,7 @@ interface QueueTaskRowProps {
   onRemoveTask: (taskId: string) => void;
   onOpenLocation: (filePath?: string) => void;
   onPlayCompletedTask: (task: DownloadTask) => void;
+  onSignInAndRetry?: (task: DownloadTask, target: AuthPromptTarget) => void;
 }
 
 const QueueTaskRow = memo<QueueTaskRowProps>(({
@@ -80,8 +88,14 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
   onRemoveTask,
   onOpenLocation,
   onPlayCompletedTask,
+  onSignInAndRetry,
 }) => {
   const { language, t } = useLanguage();
+  const ms = MOBILE_SETTINGS_I18N[language] || MOBILE_SETTINGS_I18N.en;
+  const authTarget =
+    task.status === 'error'
+      ? detectAuthPromptTarget(task.error || '', task.url)
+      : null;
   return (
     <div data-walkthrough="queue-task" className="ws-panel p-3.5 flex flex-col sm:flex-row sm:items-center gap-4">
       <div className="flex items-center gap-3.5 flex-1 min-w-0">
@@ -250,7 +264,17 @@ const QueueTaskRow = memo<QueueTaskRowProps>(({
         )}
 
         {(task.status === 'error' || task.status === 'cancelled') && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {authTarget && onSignInAndRetry && (
+              <button
+                type="button"
+                onClick={() => onSignInAndRetry(task, authTarget)}
+                className="px-3 py-1.5 rounded-[7px] bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>{ms.signInToSiteBtn(authTarget.label)}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onRetryTask(task.id)}
@@ -326,7 +350,8 @@ export const QueueView: React.FC<QueueViewProps> = ({
   onMoveTaskDown,
   onOpenLocation,
   onPlayMedia,
-  onGoToAnalyzer
+  onGoToAnalyzer,
+  onSignInAndRetry
 }) => {
   const { t } = useLanguage();
   const [filter, setFilter] = useState<'all' | 'active' | 'pending' | 'completed' | 'error'>('all');
@@ -629,6 +654,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
               onRemoveTask={onRemoveTask}
               onOpenLocation={onOpenLocation}
               onPlayCompletedTask={handlePlayCompletedTask}
+              onSignInAndRetry={onSignInAndRetry}
             />
           ))}
         </div>

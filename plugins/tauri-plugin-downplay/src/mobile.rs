@@ -115,6 +115,18 @@ impl<R: Runtime> DownPlay<R> {
             .map_err(Into::into)
     }
 
+    pub fn get_connected_sites(&self) -> Result<ConnectedSitesStatus> {
+        self.0
+            .run_mobile_plugin("getConnectedSites", serde_json::json!({}))
+            .map_err(Into::into)
+    }
+
+    pub fn sign_out_site(&self, domain: String) -> Result<ConnectedSitesStatus> {
+        self.0
+            .run_mobile_plugin("signOutSite", SignOutSiteArgs { domain })
+            .map_err(Into::into)
+    }
+
     pub fn update_playback_state(&self, payload: PlaybackStatePayload) -> Result<()> {
         self.0
             .run_mobile_plugin("updatePlaybackState", payload)

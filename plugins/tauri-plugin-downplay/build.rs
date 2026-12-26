@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "clear_login_browser_data",
     "get_youtube_cookie_status",
     "sign_out_youtube",
+    "get_connected_sites",
+    "sign_out_site",
     "update_playback_state",
     "stop_playback_service",
     "share_file",

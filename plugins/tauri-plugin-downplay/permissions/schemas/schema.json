@@ -343,6 +343,18 @@
           "markdownDescription": "Denies the exit_app command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_connected_sites command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-connected-sites",
+          "markdownDescription": "Enables the get_connected_sites command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_connected_sites command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-connected-sites",
+          "markdownDescription": "Denies the get_connected_sites command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_initial_shared_url command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-initial-shared-url",
@@ -499,6 +511,18 @@
           "markdownDescription": "Denies the share_file command without any pre-configured scope."
         },
         {
+          "description": "Enables the sign_out_site command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sign-out-site",
+          "markdownDescription": "Enables the sign_out_site command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sign_out_site command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sign-out-site",
+          "markdownDescription": "Denies the sign_out_site command without any pre-configured scope."
+        },
+        {
           "description": "Enables the sign_out_youtube command without any pre-configured scope.",
           "type": "string",
           "const": "allow-sign-out-youtube",
@@ -547,10 +571,10 @@
           "markdownDescription": "Denies the update_playback_state command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`",
+          "description": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-get-connected-sites`\n- `allow-sign-out-site`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`"
+          "markdownDescription": "Default permissions for the Down-Play mobile plugin\n#### This default permission set includes:\n\n- `allow-get-public-dirs`\n- `allow-check-storage-permission`\n- `allow-request-storage-permission`\n- `allow-open-login-browser`\n- `allow-clear-login-browser-data`\n- `allow-get-youtube-cookie-status`\n- `allow-sign-out-youtube`\n- `allow-get-connected-sites`\n- `allow-sign-out-site`\n- `allow-update-playback-state`\n- `allow-stop-playback-service`\n- `allow-share-file`\n- `allow-get-initial-shared-url`\n- `allow-read-clipboard`\n- `allow-get-network-status`\n- `allow-set-fullscreen`\n- `allow-exit-app`\n- `allow-pick-folder`\n- `allow-open-folder`\n- `allow-update-download-notification`\n- `allow-enter-pip`\n- `allow-set-auto-pip`\n- `allow-set-status-bar-style`"
         }
       ]
     }

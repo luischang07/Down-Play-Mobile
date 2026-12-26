@@ -56,12 +56,51 @@ object ProviderNavigationPolicy {
         "login.facebook.com"
     )
 
+    private val GENERIC_SSO_HOSTS = setOf(
+        "login.microsoftonline.com",
+        "login.live.com",
+        "api.twitter.com",
+        "twitter.com",
+        "www.twitter.com",
+        "mobile.twitter.com"
+    )
+
     private val YOUTUBE_HOSTS = setOf(
         "youtube.com",
         "www.youtube.com",
         "m.youtube.com",
         "music.youtube.com"
     )
+
+    private fun isLocalOrIpHost(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
+        // IPv4 or bracketed/hex IPv6 check
+        if (host.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) || host.contains(':')) return true
+        return false
+    }
+
+    fun classifySiteLogin(rawUrl: String, targetRootDomain: String): Decision {
+        if (rawUrl == "about:blank") return Decision.ALLOW
+        val uri = try {
+            URI(rawUrl)
+        } catch (_: Exception) {
+            return Decision.DENY
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true)) return Decision.DENY
+        val host = uri.host?.lowercase() ?: return Decision.DENY
+        if (isLocalOrIpHost(host)) return Decision.DENY
+
+        val cleanTarget = SiteCookieJar.normalizeRootDomain(targetRootDomain)
+        val hostRoot = SiteCookieJar.normalizeRootDomain(host)
+        val allowed = (cleanTarget.isNotEmpty() && (hostRoot == cleanTarget || host.endsWith(".$cleanTarget"))) ||
+            isGoogleAuthHost(host) ||
+            host in APPLE_AUTH_HOSTS ||
+            host in FACEBOOK_AUTH_HOSTS ||
+            host in GENERIC_SSO_HOSTS ||
+            (cleanTarget == "tiktok.com" && (host == "tiktokv.com" || host.endsWith(".tiktokv.com") || host == "byteoversea.com" || host.endsWith(".byteoversea.com"))) ||
+            (cleanTarget == "x.com" && (host == "twitter.com" || host.endsWith(".twitter.com") || host == "twimg.com" || host.endsWith(".twimg.com")))
+        return if (allowed) Decision.ALLOW else Decision.DENY
+    }
 
     fun classify(provider: String, rawUrl: String): Decision {
         if (rawUrl == "about:blank") return Decision.ALLOW

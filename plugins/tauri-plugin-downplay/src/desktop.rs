@@ -101,6 +101,20 @@ impl<R: Runtime> DownPlay<R> {
         Ok(())
     }
 
+    pub fn get_connected_sites(&self) -> Result<ConnectedSitesStatus> {
+        Ok(ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        })
+    }
+
+    pub fn sign_out_site(&self, _domain: String) -> Result<ConnectedSitesStatus> {
+        Ok(ConnectedSitesStatus {
+            cookies_file: None,
+            sites: Vec::new(),
+        })
+    }
+
     pub fn update_playback_state(&self, _payload: PlaybackStatePayload) -> Result<()> {
         Ok(())
     }

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Folder, CheckCircle2, AlertCircle, Sliders, RefreshCw, Languages, PlayCircle, ShieldCheck, Cookie, X, Trash2, Sun, IceCreamCone, Moon, Eclipse, Waves, Trees, Gem, Smartphone, Palette, RotateCcw, Plus, Compass } from 'lucide-react';
 import { AppSettings, CookiesBrowser, CustomThemeConfig, ResumePlaybackMode, SavedCustomTheme, SponsorBlockMode, ThemeMode } from '../../../shared/types';
-import { CookieTestResult, PlatformService } from '../../../infrastructure/platform/platform';
+import { CookieTestResult, ConnectedSite, PlatformService } from '../../../infrastructure/platform/platform';
 import { parseSpeedLimit, serializeSpeedLimit, SpeedUnit } from '../../queue/domain/speedLimit';
 import {
   BUILTIN_THEME_PALETTES,
@@ -71,15 +71,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const embedMetadata = settings.embedMetadata ?? true;
   const resumePlayback: ResumePlaybackMode = settings.resumePlayback ?? 'non-music';
   const sponsorBlock: SponsorBlockMode = settings.sponsorBlock ?? 'off';
-  const [youtubeStatus, setYoutubeStatus] = useState<{
-    signedIn: boolean;
-    cookiesFile?: string | null;
-    updatedAtMs?: number | null;
-  }>({ signedIn: false });
-  const [signingInYoutube, setSigningInYoutube] = useState(false);
+  const [connectedSites, setConnectedSites] = useState<ConnectedSite[]>([]);
+  const [connectedCookiesFile, setConnectedCookiesFile] = useState<string | null>(null);
+  const [signingInSiteDomain, setSigningInSiteDomain] = useState<string | null>(null);
+
+  const refreshConnectedSites = async () => {
+    const status = await PlatformService.getConnectedSites().catch(() => ({ sites: [] as ConnectedSite[], cookiesFile: null }));
+    setConnectedSites(status.sites);
+    setConnectedCookiesFile(status.cookiesFile ?? null);
+    return status;
+  };
 
   useEffect(() => {
-    PlatformService.getYoutubeCookieStatus().then(setYoutubeStatus).catch(() => {});
+    void refreshConnectedSites();
   }, []);
 
   const cookiesBrowser: CookiesBrowser = settings.cookiesBrowser ?? 'none';
@@ -601,67 +605,125 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-3">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <Cookie className="w-4 h-4 text-amber-500 flex-shrink-0" />
-              <div>
-                <div className="text-xs font-semibold">{ms.youtubeSignInTitle}</div>
-                <div className="text-[11px] text-slate-400">
-                  {youtubeStatus.signedIn
-                    ? `${ms.youtubeSignedIn}${youtubeStatus.updatedAtMs ? ` (${new Date(youtubeStatus.updatedAtMs).toLocaleDateString()})` : ''}`
-                    : ms.youtubeSignInDesc}
-                </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">{ms.connectedSitesTitle}</div>
+                <div className="text-[11px] text-slate-400">{ms.connectedSitesHint}</div>
               </div>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              disabled={signingInYoutube}
-              onClick={async () => {
-                setSigningInYoutube(true);
-                try {
-                  const res = await PlatformService.openLoginBrowser(
-                    'youtube',
-                    'https://accounts.google.com/ServiceLogin?service=youtube'
-                  );
-                  if (res.success && res.cookiesFile) {
-                    savePatch({ cookiesFile: res.cookiesFile });
-                    const st = await PlatformService.getYoutubeCookieStatus();
-                    setYoutubeStatus(st);
-                    onShowToast(ms.youtubeCookiesSaved, 'success');
-                  } else if (res.error) {
-                    onShowToast(localizeAppError(res.error, language), 'error');
-                  }
-                } catch (e: unknown) {
-                  const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
-                  onShowToast(msg ? localizeAppError(msg, language) : ms.youtubeLoginFailed, 'error');
-                } finally {
-                  setSigningInYoutube(false);
-                }
-              }}
-              className="px-3 py-2 rounded-xl bg-rose-500 text-white text-xs font-semibold active:scale-95 transition-transform disabled:opacity-50"
-            >
-              {youtubeStatus.signedIn ? ms.youtubeRefreshBtn : ms.youtubeSignInBtn}
-            </button>
-
-            {youtubeStatus.signedIn && (
+            {!connectedSites.some((s) => s.domain === 'youtube.com') && (
               <button
                 type="button"
+                disabled={signingInSiteDomain !== null}
                 onClick={async () => {
-                  await PlatformService.signOutYoutube();
-                  if (settings.cookiesFile === youtubeStatus.cookiesFile) {
-                    savePatch({ cookiesFile: '' });
+                  setSigningInSiteDomain('youtube.com');
+                  try {
+                    const res = await PlatformService.openLoginBrowser(
+                      'youtube',
+                      'https://accounts.google.com/ServiceLogin?service=youtube'
+                    );
+                    if (res.success && res.cookiesFile) {
+                      savePatch({ cookiesFile: res.cookiesFile });
+                      await refreshConnectedSites();
+                      onShowToast(ms.siteSignedInToast('YouTube'), 'success');
+                    } else if (res.error) {
+                      onShowToast(localizeAppError(res.error, language), 'error');
+                    }
+                  } catch (e: unknown) {
+                    const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+                    onShowToast(msg ? localizeAppError(msg, language) : ms.youtubeLoginFailed, 'error');
+                  } finally {
+                    setSigningInSiteDomain(null);
                   }
-                  setYoutubeStatus({ signedIn: false });
-                  onShowToast(ms.youtubeSignedOut, 'success');
                 }}
-                className="px-3 py-2 rounded-xl bg-white/[0.06] border border-white/[0.08] text-xs font-medium"
+                className="px-3 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-semibold flex-shrink-0 active:scale-95 transition-transform disabled:opacity-50"
               >
-                {ms.youtubeSignOutBtn}
+                {ms.youtubeSignInBtn}
               </button>
             )}
           </div>
+
+          {connectedSites.length === 0 ? (
+            <div className="text-[11px] text-slate-400 px-3 py-2 rounded-xl bg-white/[0.03] border border-[var(--border-subtle)]">
+              {ms.connectedSitesEmpty}
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white/[0.02] overflow-hidden">
+              {connectedSites.map((site) => {
+                const loginUrl =
+                  site.domain === 'youtube.com'
+                    ? 'https://accounts.google.com/ServiceLogin?service=youtube'
+                    : site.domain === 'tiktok.com'
+                      ? 'https://www.tiktok.com/login'
+                      : site.domain === 'instagram.com'
+                        ? 'https://www.instagram.com/accounts/login/'
+                        : site.domain === 'x.com'
+                          ? 'https://x.com/i/flow/login'
+                          : `https://${site.domain}/`;
+                const isBusy = signingInSiteDomain === site.domain;
+                return (
+                  <div
+                    key={site.domain}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{site.label}</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {site.domain} · {new Date(site.updatedAtMs).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <button
+                        type="button"
+                        disabled={signingInSiteDomain !== null}
+                        onClick={async () => {
+                          setSigningInSiteDomain(site.domain);
+                          try {
+                            const res =
+                              site.domain === 'youtube.com'
+                                ? await PlatformService.openLoginBrowser('youtube', loginUrl)
+                                : await PlatformService.signInSite(loginUrl, site.domain);
+                            if (res.success && res.cookiesFile) {
+                              savePatch({ cookiesFile: res.cookiesFile });
+                              await refreshConnectedSites();
+                              onShowToast(ms.siteSignedInToast(site.label), 'success');
+                            } else if (res.error) {
+                              onShowToast(localizeAppError(res.error, language), 'error');
+                            }
+                          } catch (e: unknown) {
+                            const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+                            onShowToast(msg ? localizeAppError(msg, language) : ms.youtubeLoginFailed, 'error');
+                          } finally {
+                            setSigningInSiteDomain(null);
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-[var(--border-subtle)] text-[11px] font-medium disabled:opacity-50"
+                      >
+                        {isBusy ? '…' : ms.youtubeRefreshBtn}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={signingInSiteDomain !== null}
+                        onClick={async () => {
+                          const next = await PlatformService.signOutSite(site.domain);
+                          setConnectedSites(next.sites);
+                          setConnectedCookiesFile(next.cookiesFile ?? null);
+                          if (next.sites.length === 0 && settings.cookiesFile === connectedCookiesFile) {
+                            savePatch({ cookiesFile: '' });
+                          }
+                          onShowToast(ms.siteSignedOutToast(site.label), 'success');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/15 border border-[var(--border-subtle)] text-[11px] font-medium text-slate-300 hover:text-rose-300"
+                      >
+                        {ms.youtubeSignOutBtn}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Public Storage & Mobile Data */}

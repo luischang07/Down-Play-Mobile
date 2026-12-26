@@ -14,8 +14,11 @@ import {
   ListTree,
   Layers,
   ListMusic,
-  Clipboard
+  Clipboard,
+  LogIn
 } from 'lucide-react';
+import type { AuthPromptTarget } from '../../../shared/lib/errorMessages';
+import { MOBILE_SETTINGS_I18N } from '../../../shared/i18n/mobileSettingsI18n';
 import { VideoMetadata, DownloadFormat, VideoQuality, VideoCodec } from '../../../shared/types';
 import { PlatformService } from '../../../infrastructure/platform/platform';
 import { isSupportedAutoPasteUrl } from '../domain/supportedPlatforms';
@@ -152,6 +155,10 @@ interface AnalyzerViewProps {
   onTrimStateChange: (next: PersistedTrimState) => void;
   externalImportRequest?: { url: string; nonce: number } | null;
   onConsumeExternalImport?: () => void;
+  authPrompt?: { url: string; target: AuthPromptTarget; message: string } | null;
+  signingInSite?: boolean;
+  onSignInForAuthPrompt?: () => void;
+  onDismissAuthPrompt?: () => void;
 }
 
 export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
@@ -178,10 +185,15 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   trimState,
   onTrimStateChange,
   externalImportRequest,
-  onConsumeExternalImport
+  onConsumeExternalImport,
+  authPrompt,
+  signingInSite = false,
+  onSignInForAuthPrompt,
+  onDismissAuthPrompt
 }) => {
   const { language, t } = useLanguage();
   const clipboardCopy = CLIPBOARD_BANNER_COPY[language] || CLIPBOARD_BANNER_COPY.en;
+  const ms = MOBILE_SETTINGS_I18N[language] || MOBILE_SETTINGS_I18N.en;
   const [inputUrl, setInputUrl] = useState(currentUrl || '');
   const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -564,6 +576,42 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
         <div className="flex items-center gap-1.5 text-xs text-rose-400 px-1">
           <AlertCircle className="w-3.5 h-3.5" />
           <span>{validationError}</span>
+        </div>
+      )}
+
+      {authPrompt && onSignInForAuthPrompt && (
+        <div className="ws-panel p-3.5 border border-amber-500/35 bg-amber-500/10 flex flex-col gap-2.5 animate-slide-up">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 text-xs text-amber-100 min-w-0">
+              <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+              <span className="leading-snug">{authPrompt.message}</span>
+            </div>
+            {onDismissAuthPrompt && (
+              <button
+                type="button"
+                onClick={onDismissAuthPrompt}
+                aria-label={t.common.close}
+                className="p-1 rounded-lg text-slate-400 hover:text-white flex-shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              disabled={signingInSite}
+              onClick={onSignInForAuthPrompt}
+              className="btn-action-primary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {signingInSite ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <LogIn className="w-3.5 h-3.5" />
+              )}
+              <span>{ms.signInToSiteBtn(authPrompt.target.label)}</span>
+            </button>
+          </div>
         </div>
       )}
 

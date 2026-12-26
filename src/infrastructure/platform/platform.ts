@@ -32,6 +32,18 @@ export interface ExternalPlaylist {
   tracks: ImportedTrack[];
 }
 
+export interface ConnectedSite {
+  domain: string;
+  label: string;
+  cookieCount: number;
+  updatedAtMs: number;
+}
+
+export interface ConnectedSitesStatus {
+  cookiesFile?: string | null;
+  sites: ConnectedSite[];
+}
+
 export interface CookieTestResult {
   ok: boolean;
   source: string;
@@ -524,6 +536,40 @@ export class PlatformService {
     }
     const safeUrl = resolveSafeLoginBrowserUrl(provider, url);
     return await invoke('plugin:downplay|open_login_browser', { provider, url: safeUrl });
+  }
+
+  public static async signInSite(
+    loginUrl: string,
+    domain: string
+  ): Promise<{
+    success: boolean;
+    cancelled: boolean;
+    cookiesFile?: string | null;
+    error?: string | null;
+  }> {
+    if (!isTauri()) {
+      return { success: false, cancelled: true, error: 'Android runtime required' };
+    }
+    const safeUrl = resolveSafeLoginBrowserUrl('site', loginUrl);
+    return await invoke('plugin:downplay|open_login_browser', {
+      provider: 'site',
+      url: safeUrl,
+      siteDomain: domain,
+    });
+  }
+
+  public static async getConnectedSites(): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('plugin:downplay|get_connected_sites').catch(() => ({
+      sites: [],
+    }));
+  }
+
+  public static async signOutSite(domain: string): Promise<ConnectedSitesStatus> {
+    if (!isTauri()) return { sites: [] };
+    return await invoke<ConnectedSitesStatus>('plugin:downplay|sign_out_site', { domain }).catch(
+      () => ({ sites: [] })
+    );
   }
 
   public static async clearWebviewLogins(): Promise<void> {

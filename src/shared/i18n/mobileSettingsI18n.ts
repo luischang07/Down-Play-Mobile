@@ -36,6 +36,12 @@ export interface MobileSettingsCopy {
   walkthroughSettingsTitle: string;
   walkthroughSettingsDesc: string;
   walkthroughStartBtn: string;
+  connectedSitesTitle: string;
+  connectedSitesEmpty: string;
+  connectedSitesHint: string;
+  signInToSiteBtn: (site: string) => string;
+  siteSignedInToast: (site: string) => string;
+  siteSignedOutToast: (site: string) => string;
 }
 
 export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
@@ -75,6 +81,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'Welcome walkthrough',
     walkthroughSettingsDesc: 'Replay the interactive app guide anytime',
     walkthroughStartBtn: 'Start guide',
+    connectedSitesTitle: 'Connected sites',
+    connectedSitesEmpty: 'No sites connected yet',
+    connectedSitesHint: 'Sign in to YouTube or any site when prompted on protected videos.',
+    signInToSiteBtn: (site) => `Sign in to ${site}`,
+    siteSignedInToast: (site) => `${site} cookies saved`,
+    siteSignedOutToast: (site) => `Signed out of ${site}`,
   },
   es: {
     youtubeSignInTitle: 'Iniciar sesión en YouTube',
@@ -112,6 +124,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'Tutorial de bienvenida',
     walkthroughSettingsDesc: 'Vuelve a abrir la guía interactiva cuando quieras',
     walkthroughStartBtn: 'Iniciar guía',
+    connectedSitesTitle: 'Sitios conectados',
+    connectedSitesEmpty: 'Aún no hay sitios conectados',
+    connectedSitesHint: 'Inicia sesión en YouTube o en cualquier sitio cuando un video lo solicite.',
+    signInToSiteBtn: (site) => `Iniciar sesión en ${site}`,
+    siteSignedInToast: (site) => `Cookies de ${site} guardadas`,
+    siteSignedOutToast: (site) => `Sesión cerrada en ${site}`,
   },
   pt: {
     youtubeSignInTitle: 'Entrar no YouTube',
@@ -149,6 +167,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'Tutorial de boas-vindas',
     walkthroughSettingsDesc: 'Reabra o guia interativo do app quando quiser',
     walkthroughStartBtn: 'Iniciar guia',
+    connectedSitesTitle: 'Sites conectados',
+    connectedSitesEmpty: 'Nenhum site conectado ainda',
+    connectedSitesHint: 'Entre no YouTube ou em qualquer site quando solicitado em vídeos protegidos.',
+    signInToSiteBtn: (site) => `Entrar no ${site}`,
+    siteSignedInToast: (site) => `Cookies de ${site} salvos`,
+    siteSignedOutToast: (site) => `Desconectado de ${site}`,
   },
   fr: {
     youtubeSignInTitle: 'Se connecter à YouTube',
@@ -186,6 +210,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'Guide de bienvenue',
     walkthroughSettingsDesc: 'Relancez le tutoriel interactif à tout moment',
     walkthroughStartBtn: 'Lancer le guide',
+    connectedSitesTitle: 'Sites connectés',
+    connectedSitesEmpty: 'Aucun site connecté pour le moment',
+    connectedSitesHint: 'Connectez-vous à YouTube ou à tout site lorsque demandé.',
+    signInToSiteBtn: (site) => `Se connecter à ${site}`,
+    siteSignedInToast: (site) => `Cookies ${site} enregistrés`,
+    siteSignedOutToast: (site) => `Déconnecté de ${site}`,
   },
   ja: {
     youtubeSignInTitle: 'YouTubeにログイン',
@@ -223,6 +253,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'ウェルカムガイド',
     walkthroughSettingsDesc: 'アプリの操作チュートリアルをいつでも再開できます',
     walkthroughStartBtn: 'ガイドを開始',
+    connectedSitesTitle: '連携済みサイト',
+    connectedSitesEmpty: '連携済みのサイトはありません',
+    connectedSitesHint: '保護された動画で求められたときにサイトへログインできます。',
+    signInToSiteBtn: (site) => `${site} にログイン`,
+    siteSignedInToast: (site) => `${site} の Cookie を保存しました`,
+    siteSignedOutToast: (site) => `${site} からログアウトしました`,
   },
   ko: {
     youtubeSignInTitle: 'YouTube 로그인',
@@ -260,6 +296,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: '시작 가이드',
     walkthroughSettingsDesc: '대화형 앱 튜토리얼을 언제든 다시 시작할 수 있습니다',
     walkthroughStartBtn: '가이드 시작',
+    connectedSitesTitle: '연결된 사이트',
+    connectedSitesEmpty: '연결된 사이트가 없습니다',
+    connectedSitesHint: '보호된 동영상에서 요청될 때 해당 사이트에 로그인할 수 있습니다.',
+    signInToSiteBtn: (site) => `${site} 로그인`,
+    siteSignedInToast: (site) => `${site} 쿠키가 저장되었습니다`,
+    siteSignedOutToast: (site) => `${site}에서 로그아웃되었습니다`,
   },
   zh: {
     youtubeSignInTitle: '登录 YouTube',
@@ -297,6 +339,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: '新手引导教程',
     walkthroughSettingsDesc: '随时重新打开交互式应用引导',
     walkthroughStartBtn: '开始引导',
+    connectedSitesTitle: '已连接的网站',
+    connectedSitesEmpty: '暂无已连接的网站',
+    connectedSitesHint: '当受保护视频需要登录时，可按提示登录对应网站。',
+    signInToSiteBtn: (site) => `登录 ${site}`,
+    siteSignedInToast: (site) => `已保存 ${site} Cookie`,
+    siteSignedOutToast: (site) => `已退出 ${site}`,
   },
   hi: {
     youtubeSignInTitle: 'YouTube में साइन इन करें',
@@ -334,6 +382,12 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'स्वागत ट्यूटोरियल',
     walkthroughSettingsDesc: 'ऐप का इंटरैक्टिव गाइड कभी भी फिर से देखें',
     walkthroughStartBtn: 'गाइड शुरू करें',
+    connectedSitesTitle: 'कनेक्टेड साइटें',
+    connectedSitesEmpty: 'अभी कोई साइट कनेक्ट नहीं है',
+    connectedSitesHint: 'संरक्षित वीडियो के लिए पूछे जाने पर किसी भी साइट में साइन इन करें।',
+    signInToSiteBtn: (site) => `${site} में साइन इन करें`,
+    siteSignedInToast: (site) => `${site} कुकीज़ सहेजी गईं`,
+    siteSignedOutToast: (site) => `${site} से साइन आउट किया गया`,
   },
   ar: {
     youtubeSignInTitle: 'تسجيل الدخول إلى YouTube',
@@ -371,5 +425,11 @@ export const MOBILE_SETTINGS_I18N: Record<Language, MobileSettingsCopy> = {
     walkthroughSettingsTitle: 'الدليل الترحيبي',
     walkthroughSettingsDesc: 'أعد تشغيل الجولة التفاعلية للتطبيق في أي وقت',
     walkthroughStartBtn: 'بدء الدليل',
+    connectedSitesTitle: 'المواقع المتصلة',
+    connectedSitesEmpty: 'لا توجد مواقع متصلة بعد',
+    connectedSitesHint: 'سجّل الدخول إلى YouTube أو أي موقع عند الطلب لتنزيل الفيديوهات المحمية.',
+    signInToSiteBtn: (site) => `تسجيل الدخول إلى ${site}`,
+    siteSignedInToast: (site) => `تم حفظ ملفات تعريف ${site}`,
+    siteSignedOutToast: (site) => `تم تسجيل الخروج من ${site}`,
   },
 };

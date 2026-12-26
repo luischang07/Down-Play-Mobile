@@ -79,6 +79,12 @@ class DeleteMediaArgs {
 class LoginBrowserArgs {
     var provider: String = "youtube"
     var url: String = ""
+    var siteDomain: String = ""
+}
+
+@InvokeArg
+class SignOutSiteArgs {
+    var domain: String = ""
 }
 
 @InvokeArg
@@ -538,6 +544,7 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         val intent = Intent(activity, LoginBrowserActivity::class.java).apply {
             putExtra(LoginBrowserActivity.EXTRA_PROVIDER, args.provider)
             putExtra(LoginBrowserActivity.EXTRA_URL, args.url)
+            putExtra(LoginBrowserActivity.EXTRA_SITE_DOMAIN, args.siteDomain)
         }
         startActivityForResult(invoke, intent, "onLoginBrowserResult")
     }
@@ -598,15 +605,55 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private fun buildConnectedSitesPayload(sites: List<SiteCookieJar.ConnectedSiteInfo>): JSObject {
+        val file = SiteCookieJar.siteCookiesFile(activity)
+        val arr = org.json.JSONArray()
+        for (site in sites) {
+            arr.put(
+                org.json.JSONObject()
+                    .put("domain", site.domain)
+                    .put("label", site.label)
+                    .put("cookieCount", site.cookieCount)
+                    .put("updatedAtMs", site.updatedAtMs)
+            )
+        }
+        return JSObject()
+            .put("cookiesFile", if (file.isFile && file.length() > 0L) file.absolutePath else null)
+            .put("sites", arr)
+    }
+
+    @Command
+    fun getConnectedSites(invoke: Invoke) {
+        val sites = SiteCookieJar.listConnectedSites(activity)
+        invoke.resolve(buildConnectedSitesPayload(sites))
+    }
+
+    @Command
+    fun signOutSite(invoke: Invoke) {
+        val args = invoke.parseArgs(SignOutSiteArgs::class.java)
+        val remaining = SiteCookieJar.removeSite(activity, args.domain)
+        if (remaining.isEmpty()) {
+            activity.runOnUiThread {
+                LoginBrowserActivity.clearAllCookies {
+                    invoke.resolve(buildConnectedSitesPayload(remaining))
+                }
+            }
+        } else {
+            invoke.resolve(buildConnectedSitesPayload(remaining))
+        }
+    }
+
     @Command
     fun getYoutubeCookieStatus(invoke: Invoke) {
-        val file = LoginBrowserActivity.youtubeCookiesFile(activity)
-        if (file.isFile && file.length() > 0) {
+        val sites = SiteCookieJar.listConnectedSites(activity)
+        val yt = sites.firstOrNull { it.domain == "youtube.com" }
+        val file = SiteCookieJar.siteCookiesFile(activity)
+        if (yt != null && file.isFile && file.length() > 0) {
             invoke.resolve(
                 JSObject()
                     .put("signedIn", true)
                     .put("cookiesFile", file.absolutePath)
-                    .put("updatedAtMs", file.lastModified())
+                    .put("updatedAtMs", yt.updatedAtMs)
             )
         } else {
             invoke.resolve(
@@ -620,12 +667,15 @@ class DownPlayPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun signOutYoutube(invoke: Invoke) {
-        val file = LoginBrowserActivity.youtubeCookiesFile(activity)
-        if (file.exists()) file.delete()
-        activity.runOnUiThread {
-            LoginBrowserActivity.clearAllCookies {
-                invoke.resolve()
+        val remaining = SiteCookieJar.removeSite(activity, "youtube.com")
+        if (remaining.isEmpty()) {
+            activity.runOnUiThread {
+                LoginBrowserActivity.clearAllCookies {
+                    invoke.resolve()
+                }
             }
+        } else {
+            invoke.resolve()
         }
     }
 

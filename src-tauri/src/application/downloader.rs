@@ -951,11 +951,11 @@ pub fn is_valid_android_cookies_path(canonical: &Path) -> bool {
         return false;
     }
 
-    // 1. App-private exported YouTube cookies file (including adoptable storage under /mnt/expand/)
-    let is_app_youtube_cookies = canonical
+    // 1. App-private exported unified/YouTube cookies file (including adoptable storage under /mnt/expand/)
+    let is_app_cookies_file = canonical
         .file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "youtube_cookies.txt")
+        .is_some_and(|n| n == "site_cookies.txt" || n == "youtube_cookies.txt")
         && canonical
             .parent()
             .and_then(|p| p.file_name())
@@ -971,7 +971,7 @@ pub fn is_valid_android_cookies_path(canonical: &Path) -> bool {
             || raw.starts_with("/data/data/")
             || raw.starts_with("/mnt/expand/"));
 
-    if is_app_youtube_cookies {
+    if is_app_cookies_file {
         return true;
     }
 
@@ -3740,6 +3740,9 @@ mod tests {
 
     #[test]
     fn is_valid_android_cookies_path_enforces_app_cookies_file() {
+        assert!(is_valid_android_cookies_path(Path::new(
+            "/data/user/0/com.downplay.mobile/files/cookies/site_cookies.txt"
+        )));
         assert!(is_valid_android_cookies_path(Path::new(
             "/data/user/0/com.downplay.mobile/files/cookies/youtube_cookies.txt"
         )));

@@ -27,7 +27,11 @@ import {
 import { LanguageProvider } from './providers/LanguageContext';
 import { getLoadedTranslation, loadTranslation, normalizeLanguage } from '../shared/i18n/translations';
 import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
-import { localizeAppError } from '../shared/lib/errorMessages';
+import {
+  AuthPromptTarget,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../shared/lib/errorMessages';
 import {
   buildCustomThemeCssVars,
   CUSTOM_THEME_VAR_KEYS,
@@ -286,6 +290,12 @@ export const MobileApp: React.FC = () => {
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [walkthroughStep, setWalkthroughStep] = useState(0);
   const [walkthroughLoadError, setWalkthroughLoadError] = useState(false);
+  const [analyzerAuthPrompt, setAnalyzerAuthPrompt] = useState<{
+    url: string;
+    target: AuthPromptTarget;
+    message: string;
+  } | null>(null);
+  const [signingInSite, setSigningInSite] = useState(false);
   const walkthroughOpenRef = useRef(false);
   walkthroughOpenRef.current = walkthroughOpen;
   const walkthroughStepRef = useRef(0);
@@ -790,6 +800,7 @@ export const MobileApp: React.FC = () => {
       });
 
       setIsLoading(true);
+      setAnalyzerAuthPrompt(null);
       try {
         const info = await PlatformService.fetchVideoInfo(
           trimmed,
@@ -812,7 +823,12 @@ export const MobileApp: React.FC = () => {
         ) {
           setWalkthroughLoadError(true);
         }
-        showToast(localizeAppError(raw, activeLanguage, 'ERR_GENERIC_DOWNLOAD', trimmed), 'error');
+        const localized = localizeAppError(raw, activeLanguage, 'ERR_GENERIC_DOWNLOAD', trimmed);
+        const target = detectAuthPromptTarget(raw, trimmed);
+        if (target) {
+          setAnalyzerAuthPrompt({ url: trimmed, target, message: localized });
+        }
+        showToast(localized, 'error');
       } finally {
         setIsLoading(false);
       }
@@ -1345,6 +1361,36 @@ export const MobileApp: React.FC = () => {
       setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'pending' } : t))),
     []
   );
+  const handleSignInForSite = useCallback(
+    async (target: AuthPromptTarget, onAfterSignIn?: () => void) => {
+      if (signingInSite) return;
+      setSigningInSite(true);
+      const ms = MOBILE_SETTINGS_I18N[activeLanguage] || MOBILE_SETTINGS_I18N.en;
+      try {
+        const res =
+          target.domain === 'youtube.com'
+            ? await PlatformService.openLoginBrowser('youtube', target.loginUrl)
+            : await PlatformService.signInSite(target.loginUrl, target.domain);
+        if (res.success && res.cookiesFile) {
+          handleSaveSettings({ ...settingsRef.current, cookiesFile: res.cookiesFile });
+          if (target.domain === 'youtube.com') {
+            setYoutubeSignedIn(true);
+          }
+          showToast(ms.siteSignedInToast(target.label), 'success');
+          onAfterSignIn?.();
+        } else if (res.error) {
+          showToast(localizeAppError(res.error, activeLanguage), 'error');
+        }
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+        showToast(msg ? localizeAppError(msg, activeLanguage) : ms.youtubeLoginFailed, 'error');
+      } finally {
+        setSigningInSite(false);
+      }
+    },
+    [signingInSite, activeLanguage, handleSaveSettings, showToast]
+  );
+
   const handleRetryTask = useCallback(
     (id: string) =>
       setTasks((prev) =>
@@ -1454,6 +1500,17 @@ export const MobileApp: React.FC = () => {
             onTrimStateChange={setPersistedTrim}
             externalImportRequest={externalImportRequest}
             onConsumeExternalImport={() => setExternalImportRequest(null)}
+            authPrompt={analyzerAuthPrompt}
+            signingInSite={signingInSite}
+            onSignInForAuthPrompt={() => {
+              if (!analyzerAuthPrompt) return;
+              const retryUrl = analyzerAuthPrompt.url;
+              void handleSignInForSite(analyzerAuthPrompt.target, () => {
+                setAnalyzerAuthPrompt(null);
+                void handleSearch(retryUrl);
+              });
+            }}
+            onDismissAuthPrompt={() => setAnalyzerAuthPrompt(null)}
           />
         )}
 
@@ -1478,6 +1535,9 @@ export const MobileApp: React.FC = () => {
               onOpenLocation={handleOpenLocation}
               onPlayMedia={handlePlayMedia}
               onGoToAnalyzer={handleGoToAnalyzer}
+              onSignInAndRetry={(task, target) => {
+                void handleSignInForSite(target, () => handleRetryTask(task.id));
+              }}
             />
           </Suspense>
         )}

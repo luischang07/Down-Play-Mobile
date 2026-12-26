@@ -187,13 +187,14 @@ export function isValidYouTubePreview(url: string, videoId?: string): boolean {
   }
 }
 
-export type LoginProvider = 'youtube' | 'spotify' | 'amazon' | 'apple';
+export type LoginProvider = 'youtube' | 'spotify' | 'amazon' | 'apple' | 'site';
 
 const CANONICAL_LOGIN_URLS: Record<LoginProvider, string> = {
   youtube: 'https://accounts.google.com/ServiceLogin?service=youtube',
   spotify: 'https://accounts.spotify.com/en/login',
   amazon: 'https://music.amazon.com/',
   apple: 'https://music.apple.com/',
+  site: 'https://www.youtube.com/',
 };
 
 const AMAZON_LOGIN_HOST_RE =
@@ -224,6 +225,8 @@ function matchesLoginHost(provider: LoginProvider, host: string): boolean {
         host === 'appleid.apple.com' ||
         host === 'account.apple.com'
       );
+    case 'site':
+      return !isBlockedLocalOrInternalHost(host);
     default:
       return false;
   }
@@ -234,7 +237,8 @@ export function isValidLoginProvider(provider: unknown): provider is LoginProvid
     provider === 'youtube' ||
     provider === 'spotify' ||
     provider === 'amazon' ||
-    provider === 'apple'
+    provider === 'apple' ||
+    provider === 'site'
   );
 }
 

@@ -128,6 +128,7 @@ pub fn validate_login_browser_request(provider: &str, raw_url: &str) -> Result<(
         ),
         "amazon" => AMAZON_LOGIN_HOSTS.contains(&host.as_str()),
         "apple" => host == "music.apple.com",
+        "site" => !host.ends_with(".localhost") && !host.ends_with(".local"),
         _ => return Err(Error::Message("Unsupported login provider.".to_string())),
     };
 
@@ -170,12 +171,15 @@ async fn open_login_browser<R: Runtime>(
     app: AppHandle<R>,
     provider: String,
     url: String,
+    site_domain: Option<String>,
 ) -> Result<LoginBrowserResult> {
     let (valid_provider, valid_url) = validate_login_browser_request(&provider, &url)?;
+    let domain = site_domain.unwrap_or_default();
     run_blocking(move || {
         app.downplay().open_login_browser(LoginBrowserArgs {
             provider: valid_provider,
             url: valid_url,
+            site_domain: domain,
         })
     })
     .await
@@ -194,6 +198,19 @@ async fn get_youtube_cookie_status<R: Runtime>(app: AppHandle<R>) -> Result<Yout
 #[tauri::command]
 async fn sign_out_youtube<R: Runtime>(app: AppHandle<R>) -> Result<()> {
     run_blocking(move || app.downplay().sign_out_youtube()).await
+}
+
+#[tauri::command]
+async fn get_connected_sites<R: Runtime>(app: AppHandle<R>) -> Result<ConnectedSitesStatus> {
+    run_blocking(move || app.downplay().get_connected_sites()).await
+}
+
+#[tauri::command]
+async fn sign_out_site<R: Runtime>(
+    app: AppHandle<R>,
+    domain: String,
+) -> Result<ConnectedSitesStatus> {
+    run_blocking(move || app.downplay().sign_out_site(domain)).await
 }
 
 #[tauri::command]
@@ -313,6 +330,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             clear_login_browser_data,
             get_youtube_cookie_status,
             sign_out_youtube,
+            get_connected_sites,
+            sign_out_site,
             update_playback_state,
             stop_playback_service,
             share_file,

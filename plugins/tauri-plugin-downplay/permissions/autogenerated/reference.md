@@ -11,6 +11,8 @@ Default permissions for the Down-Play mobile plugin
 - `allow-clear-login-browser-data`
 - `allow-get-youtube-cookie-status`
 - `allow-sign-out-youtube`
+- `allow-get-connected-sites`
+- `allow-sign-out-site`
 - `allow-update-playback-state`
 - `allow-stop-playback-service`
 - `allow-share-file`
@@ -135,6 +137,32 @@ Enables the exit_app command without any pre-configured scope.
 <td>
 
 Denies the exit_app command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`downplay:allow-get-connected-sites`
+
+</td>
+<td>
+
+Enables the get_connected_sites command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`downplay:deny-get-connected-sites`
+
+</td>
+<td>
+
+Denies the get_connected_sites command without any pre-configured scope.
 
 </td>
 </tr>
@@ -473,6 +501,32 @@ Enables the share_file command without any pre-configured scope.
 <td>
 
 Denies the share_file command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`downplay:allow-sign-out-site`
+
+</td>
+<td>
+
+Enables the sign_out_site command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`downplay:deny-sign-out-site`
+
+</td>
+<td>
+
+Denies the sign_out_site command without any pre-configured scope.
 
 </td>
 </tr>

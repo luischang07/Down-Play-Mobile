@@ -33,6 +33,7 @@ class LoginBrowserActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_PROVIDER = "provider"
         const val EXTRA_URL = "url"
+        const val EXTRA_SITE_DOMAIN = "siteDomain"
 
         const val RESULT_COOKIES_FILE = "cookiesFile"
         const val RESULT_SCRAPED_JSON = "scrapedJson"
@@ -44,9 +45,7 @@ class LoginBrowserActivity : AppCompatActivity() {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         fun youtubeCookiesFile(activity: android.content.Context): File {
-            val dir = File(activity.filesDir, "cookies")
-            if (!dir.exists()) dir.mkdirs()
-            return File(dir, "youtube_cookies.txt")
+            return SiteCookieJar.siteCookiesFile(activity)
         }
 
         fun clearAllCookies(onDone: (() -> Unit)? = null) {
@@ -60,6 +59,7 @@ class LoginBrowserActivity : AppCompatActivity() {
 
     private lateinit var provider: String
     private lateinit var targetUrl: String
+    private var siteDomain: String = ""
     private lateinit var webView: WebView
     private lateinit var domainLabel: TextView
     private lateinit var desktopToggleBtn: Button
@@ -75,9 +75,20 @@ class LoginBrowserActivity : AppCompatActivity() {
 
         provider = intent.getStringExtra(EXTRA_PROVIDER)?.lowercase() ?: "youtube"
         targetUrl = intent.getStringExtra(EXTRA_URL) ?: "https://accounts.google.com/ServiceLogin?service=youtube"
+        siteDomain = intent.getStringExtra(EXTRA_SITE_DOMAIN)?.trim()?.lowercase() ?: ""
+        if (siteDomain.isEmpty()) {
+            siteDomain = runCatching {
+                SiteCookieJar.normalizeRootDomain(java.net.URI(targetUrl).host ?: "")
+            }.getOrDefault("")
+        }
         desktopMode = provider == "amazon" || provider == "apple" || provider == "spotify"
 
-        if (ProviderNavigationPolicy.classify(provider, targetUrl) != ProviderNavigationPolicy.Decision.ALLOW) {
+        val initialDecision = if (provider == "site") {
+            ProviderNavigationPolicy.classifySiteLogin(targetUrl, siteDomain)
+        } else {
+            ProviderNavigationPolicy.classify(provider, targetUrl)
+        }
+        if (initialDecision != ProviderNavigationPolicy.Decision.ALLOW) {
             val out = Intent().apply {
                 putExtra(RESULT_ERROR, "Disallowed target URL for provider $provider")
             }
@@ -86,7 +97,7 @@ class LoginBrowserActivity : AppCompatActivity() {
             return
         }
 
-        if (provider != "youtube") {
+        if (provider != "youtube" && provider != "site") {
             bridgeNonce = generateNonce()
             chunkAssembler = BridgeChunkAssembler(bridgeNonce)
             scraperScript = loadScraperScript(provider, bridgeNonce)
@@ -210,7 +221,7 @@ class LoginBrowserActivity : AppCompatActivity() {
             }
         }
 
-        if (provider != "youtube") {
+        if (provider != "youtube" && provider != "site") {
             scraperScript?.let { script ->
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     val origins = ProviderNavigationPolicy.scraperAllowedOrigins(provider)
@@ -227,7 +238,11 @@ class LoginBrowserActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return true
-                val decision = ProviderNavigationPolicy.classify(provider, url)
+                val decision = if (provider == "site") {
+                    ProviderNavigationPolicy.classifySiteLogin(url, siteDomain)
+                } else {
+                    ProviderNavigationPolicy.classify(provider, url)
+                }
                 return when (decision) {
                     ProviderNavigationPolicy.Decision.BRIDGE -> {
                         if (request.isForMainFrame) {
@@ -242,7 +257,7 @@ class LoginBrowserActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (provider != "youtube" && url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
+                if (provider != "youtube" && provider != "site" && url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
                     scraperScript?.let { script ->
                         webView.evaluateJavascript(script, null)
                     }
@@ -260,7 +275,7 @@ class LoginBrowserActivity : AppCompatActivity() {
                     if (hasYouTubeAuthCookies()) {
                         exportYouTubeCookiesAndFinish()
                     }
-                } else if (url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
+                } else if (provider != "site" && url != null && ProviderNavigationPolicy.isScraperContentHost(provider, url)) {
                     scraperScript?.let { script ->
                         webView.evaluateJavascript(script, null)
                     }
@@ -287,13 +302,15 @@ class LoginBrowserActivity : AppCompatActivity() {
     }
 
     private fun handleDoneClicked() {
-        if (provider == "youtube") {
-            exportYouTubeCookiesAndFinish()
-        } else {
-            val currentUrl = webView.url
-            if (currentUrl != null && ProviderNavigationPolicy.isScraperContentHost(provider, currentUrl)) {
-                scraperScript?.let { script ->
-                    webView.evaluateJavascript(script, null)
+        when (provider) {
+            "youtube" -> exportYouTubeCookiesAndFinish()
+            "site" -> exportSiteCookiesAndFinish()
+            else -> {
+                val currentUrl = webView.url
+                if (currentUrl != null && ProviderNavigationPolicy.isScraperContentHost(provider, currentUrl)) {
+                    scraperScript?.let { script ->
+                        webView.evaluateJavascript(script, null)
+                    }
                 }
             }
         }
@@ -330,12 +347,56 @@ class LoginBrowserActivity : AppCompatActivity() {
             return
         }
 
-        val outFile = youtubeCookiesFile(this)
-        outFile.writeText(NetscapeCookieWriter.format(entries), Charsets.UTF_8)
-        outFile.setReadable(false, false)
-        outFile.setReadable(true, true)
-        outFile.setWritable(false, false)
-        outFile.setWritable(true, true)
+        val outFile = SiteCookieJar.mergeAndSave(this, "youtube.com", entries)
+        finished = true
+        val out = Intent().apply {
+            putExtra(RESULT_COOKIES_FILE, outFile.absolutePath)
+        }
+        setResult(Activity.RESULT_OK, out)
+        finish()
+    }
+
+    private fun exportSiteCookiesAndFinish() {
+        if (finished) return
+        val cm = CookieManager.getInstance()
+        cm.flush()
+
+        val root = SiteCookieJar.normalizeRootDomain(siteDomain).ifEmpty { "youtube.com" }
+        val targets = linkedMapOf<String, String>()
+        targets[root] = "https://$root"
+        targets["www.$root"] = "https://www.$root"
+        targets["m.$root"] = "https://m.$root"
+        if (root == "youtube.com") {
+            targets["music.youtube.com"] = "https://music.youtube.com"
+            targets["google.com"] = "https://www.google.com"
+            targets["accounts.google.com"] = "https://accounts.google.com"
+        } else if (root == "x.com") {
+            targets["twitter.com"] = "https://twitter.com"
+        }
+        webView.url?.let { currentUrl ->
+            runCatching {
+                val host = java.net.URI(currentUrl).host?.lowercase()
+                if (!host.isNullOrBlank()) {
+                    targets[host] = "https://$host"
+                }
+            }
+        }
+
+        val entries = mutableListOf<NetscapeCookieWriter.CookieEntry>()
+        for ((domain, url) in targets) {
+            entries.addAll(NetscapeCookieWriter.parseHeaderString(domain, cm.getCookie(url)))
+        }
+
+        if (entries.isEmpty()) {
+            val out = Intent().apply {
+                putExtra(RESULT_ERROR, "No cookies captured yet. Sign in first.")
+            }
+            setResult(Activity.RESULT_CANCELED, out)
+            finish()
+            return
+        }
+
+        val outFile = SiteCookieJar.mergeAndSave(this, root, entries)
         finished = true
         val out = Intent().apply {
             putExtra(RESULT_COOKIES_FILE, outFile.absolutePath)

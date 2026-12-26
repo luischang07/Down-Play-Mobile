@@ -10,6 +10,8 @@ permissions = [
   "allow-clear-login-browser-data",
   "allow-get-youtube-cookie-status",
   "allow-sign-out-youtube",
+  "allow-get-connected-sites",
+  "allow-sign-out-site",
   "allow-update-playback-state",
   "allow-stop-playback-service",
   "allow-share-file",

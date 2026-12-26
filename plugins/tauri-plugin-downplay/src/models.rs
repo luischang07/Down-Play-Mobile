@@ -120,6 +120,14 @@ pub struct StoragePermissionStatus {
 pub struct LoginBrowserArgs {
     pub provider: String,
     pub url: String,
+    #[serde(default)]
+    pub site_domain: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignOutSiteArgs {
+    pub domain: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +160,22 @@ pub struct YoutubeCookieStatus {
     pub signed_in: bool,
     pub cookies_file: Option<String>,
     pub updated_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectedSiteInfo {
+    pub domain: String,
+    pub label: String,
+    pub cookie_count: u32,
+    pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectedSitesStatus {
+    pub cookies_file: Option<String>,
+    pub sites: Vec<ConnectedSiteInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

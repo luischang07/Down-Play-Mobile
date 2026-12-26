@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyAppError, localizeAppError } from '../src/shared/lib/errorMessages.ts';
+import {
+  classifyAppError,
+  detectAuthPromptTarget,
+  localizeAppError,
+} from '../src/shared/lib/errorMessages.ts';
 
 test('classifies Android DNS/offline, 403, auth, and I/O closed file errors cleanly', () => {
   assert.equal(
@@ -36,6 +40,13 @@ test('does not suggest YouTube sign-in for non-YouTube URLs like TikTok', () => 
   assert.equal(classifyAppError('HTTP Error 403: Forbidden', tiktokUrl), 'ERR_FORBIDDEN_GENERIC');
   assert.equal(classifyAppError('ERROR: [TikTok] 123: HTTP Error 403: Forbidden'), 'ERR_FORBIDDEN_GENERIC');
   assert.equal(classifyAppError('Login required to view this video', tiktokUrl), 'ERR_AUTH_REQUIRED');
+  assert.equal(
+    classifyAppError(
+      'This post may not be comfortable for some audiences. Log in for access. Use --cookies-from-browser or --cookies for the authentication.',
+      tiktokUrl
+    ),
+    'ERR_AUTH_REQUIRED'
+  );
 
   const esMsg = localizeAppError('HTTP Error 403: Forbidden', 'es', 'ERR_GENERIC_DOWNLOAD', tiktokUrl);
   assert.match(esMsg, /403/);
@@ -48,4 +59,28 @@ test('does not suggest YouTube sign-in for non-YouTube URLs like TikTok', () => 
     'https://youtu.be/eHHQaoEW30Q'
   );
   assert.match(ytMsg, /YouTube/i);
+});
+
+test('detectAuthPromptTarget returns site-specific login target for auth gates', () => {
+  const tiktokPrompt = detectAuthPromptTarget(
+    'This post may not be comfortable for some audiences. Log in for access.',
+    'https://www.tiktok.com/@user/video/123'
+  );
+  assert.deepEqual(tiktokPrompt, {
+    domain: 'tiktok.com',
+    label: 'TikTok',
+    loginUrl: 'https://www.tiktok.com/login',
+  });
+
+  const ytPrompt = detectAuthPromptTarget(
+    "Sign in to confirm you're not a bot",
+    'https://youtu.be/eHHQaoEW30Q'
+  );
+  assert.equal(ytPrompt?.domain, 'youtube.com');
+  assert.equal(ytPrompt?.label, 'YouTube');
+
+  assert.equal(
+    detectAuthPromptTarget('No internet connection', 'https://www.tiktok.com/@user/video/123'),
+    null
+  );
 });
