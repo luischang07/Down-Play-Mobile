@@ -91,8 +91,22 @@ object NetscapeCookieWriter {
             val name = parts[5].trim()
             if (rawDom.isEmpty() || name.isEmpty()) continue
             val brokenSub = rawDom.startsWith(".www.") || rawDom.startsWith(".m.")
-            val domain = if (brokenSub) rawDom.substring(1) else rawDom
-            val includeSub = if (brokenSub) false else parts[1].trim().equals("TRUE", ignoreCase = true)
+            val rawIncludeSub = parts[1].trim().equals("TRUE", ignoreCase = true)
+            val cleanDom = rawDom.trimStart('.').lowercase(Locale.US)
+            val brokenApex = !rawDom.startsWith(".") &&
+                !rawIncludeSub &&
+                cleanDom.isNotEmpty() &&
+                cleanDom == SiteCookieJar.normalizeRootDomain(cleanDom)
+            val domain = when {
+                brokenSub -> rawDom.substring(1)
+                brokenApex -> ".$cleanDom"
+                else -> rawDom
+            }
+            val includeSub = when {
+                brokenSub -> false
+                brokenApex -> true
+                else -> rawIncludeSub
+            }
             out.add(
                 CookieEntry(
                     domain = domain,

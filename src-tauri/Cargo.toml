@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.0.15"
+version = "1.0.16"
 description = "Down-Play Mobile"
 license = ""
 repository = ""

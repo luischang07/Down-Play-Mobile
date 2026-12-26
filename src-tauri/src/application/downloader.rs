@@ -1036,7 +1036,11 @@ fn append_mobile_site_cookie_client_args(
     if !file.ends_with("site_cookies.txt") {
         return;
     }
-    if target_url.contains("youtube.com") || target_url.contains("youtu.be") {
+    if target_url.contains("youtube.com")
+        || target_url.contains("youtu.be")
+        || target_url.contains("tiktok.com")
+        || target_url.contains("tiktokv.com")
+    {
         return;
     }
     args.push("--user-agent".into());

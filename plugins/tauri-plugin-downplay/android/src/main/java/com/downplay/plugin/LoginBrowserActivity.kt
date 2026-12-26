@@ -383,8 +383,21 @@ class LoginBrowserActivity : AppCompatActivity() {
         }
 
         val entries = mutableListOf<NetscapeCookieWriter.CookieEntry>()
+        val apexSeen = mutableSetOf<Pair<String, String>>()
         for ((domain, url) in targets) {
-            entries.addAll(NetscapeCookieWriter.parseHeaderString(domain, cm.getCookie(url)))
+            val parsed = NetscapeCookieWriter.parseHeaderString(domain, cm.getCookie(url))
+            val isApex = !domain.startsWith("www.", ignoreCase = true) &&
+                !domain.startsWith("m.", ignoreCase = true) &&
+                SiteCookieJar.normalizeRootDomain(domain) == domain.lowercase()
+            for (entry in parsed) {
+                val key = entry.name to entry.value
+                if (isApex) {
+                    apexSeen.add(key)
+                    entries.add(entry)
+                } else if (key !in apexSeen) {
+                    entries.add(entry)
+                }
+            }
         }
 
         if (entries.isEmpty()) {
