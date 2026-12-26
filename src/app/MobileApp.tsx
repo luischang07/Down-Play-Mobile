@@ -571,6 +571,7 @@ export const MobileApp: React.FC = () => {
   }, []);
 
   const handleSaveSettings = useCallback((next: AppSettings) => {
+    settingsRef.current = next;
     setSettings(next);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
@@ -704,7 +705,8 @@ export const MobileApp: React.FC = () => {
       .then((st) => {
         setYoutubeSignedIn(Boolean(st.signedIn));
         if (st.signedIn && st.cookiesFile) {
-          if (!settingsRef.current.cookiesFile) {
+          const curCookies = settingsRef.current.cookiesFile || '';
+          if (!curCookies || curCookies.endsWith('/youtube_cookies.txt')) {
             handleSaveSettings({ ...settingsRef.current, cookiesFile: st.cookiesFile });
           }
         }

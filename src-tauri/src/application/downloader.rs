@@ -1022,6 +1022,30 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
     }
 }
 
+fn resolve_mobile_cookies_file(app: &AppHandle, raw: Option<&str>) -> Option<String> {
+    let trimmed = raw.map(str::trim).filter(|s| !s.is_empty());
+    let is_legacy_yt = trimmed.is_some_and(|s| {
+        s.ends_with("/youtube_cookies.txt") || s.ends_with("\\youtube_cookies.txt")
+    });
+    if let Some(path) = trimmed {
+        if !is_legacy_yt {
+            if let Some(valid) = validate_cookies_file(path) {
+                return Some(valid);
+            }
+        }
+    }
+    for dir in [app.path().app_data_dir().ok(), app.path().app_local_data_dir().ok()]
+        .into_iter()
+        .flatten()
+    {
+        let unified = dir.join("cookies").join("site_cookies.txt");
+        if let Some(valid) = validate_cookies_file(&unified.to_string_lossy()) {
+            return Some(valid);
+        }
+    }
+    trimmed.and_then(validate_cookies_file)
+}
+
 const MOBILE_SITE_LOGIN_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -1692,13 +1716,14 @@ pub async fn fetch_info(
         args.push("--extractor-args".to_string());
         args.push("youtube:player_skip=js".to_string());
     }
-    let valid_cookies_file = match cookies_file.map(str::to_string) {
-        Some(raw) => tokio::task::spawn_blocking(move || validate_cookies_file(&raw))
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
+    let app_for_cookies = app.clone();
+    let cookies_raw = cookies_file.map(str::to_string);
+    let valid_cookies_file = tokio::task::spawn_blocking(move || {
+        resolve_mobile_cookies_file(&app_for_cookies, cookies_raw.as_deref())
+    })
+    .await
+    .ok()
+    .flatten();
     let valid_cookies_browser = cookies_browser.and_then(validate_cookies_browser);
     let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
     if let Some(ref file) = valid_cookies_file {
@@ -2368,7 +2393,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             } else {
                 validate_and_register_download_output_dir(&app_reg, Path::new(&raw_output_dir_reg))
             };
-            let valid_cf = cookies_file_raw.as_deref().and_then(validate_cookies_file);
+            let valid_cf = resolve_mobile_cookies_file(&app_reg, cookies_file_raw.as_deref());
             (reg, valid_cf)
         })
         .await
