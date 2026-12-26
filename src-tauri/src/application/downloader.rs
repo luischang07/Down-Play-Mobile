@@ -1046,6 +1046,21 @@ fn resolve_mobile_cookies_file(app: &AppHandle, raw: Option<&str>) -> Option<Str
     trimmed.and_then(validate_cookies_file)
 }
 
+fn is_transient_tiktok_auth_error(url: &str, stderr: &str) -> bool {
+    let low_url = url.to_ascii_lowercase();
+    if !low_url.contains("tiktok.com") && !low_url.contains("tiktokv.com") {
+        return false;
+    }
+    let low = stderr.to_ascii_lowercase();
+    low.contains("403")
+        || low.contains("log in")
+        || low.contains("login")
+        || low.contains("cookies")
+        || low.contains("restricted")
+        || low.contains("not be comfortable")
+        || low.contains("unable to extract")
+}
+
 const MOBILE_SITE_LOGIN_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -2671,6 +2686,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
 
         args.push("--".into());
         let url_for_lyrics = clean_url.clone();
+        let url_for_retry = clean_url.clone();
         let has_browser_cookies = valid_cookies_file.is_none() && valid_cookies_browser.is_some();
         let cookies_for_lyrics = valid_cookies_browser.map(|s| s.to_string());
         let cookies_file_for_lyrics = valid_cookies_file.clone();
@@ -2950,6 +2966,15 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
                             continue;
                         }
                         if attempt == 0 {
+                            let has_site_jar = current_args
+                                .iter()
+                                .any(|a| a.ends_with("site_cookies.txt"));
+                            if has_site_jar
+                                && is_transient_tiktok_auth_error(&url_for_retry, &res.stderr)
+                            {
+                                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                                continue;
+                            }
                             let low_err = res.stderr.to_ascii_lowercase();
                             if low_err.contains("i/o operation on closed file") || low_err.contains("broken pipe") {
                                 continue;
