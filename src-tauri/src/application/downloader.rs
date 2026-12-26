@@ -1023,7 +1023,7 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
 }
 
 const MOBILE_SITE_LOGIN_USER_AGENT: &str =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 fn append_mobile_site_cookie_client_args(
     args: &mut Vec<String>,

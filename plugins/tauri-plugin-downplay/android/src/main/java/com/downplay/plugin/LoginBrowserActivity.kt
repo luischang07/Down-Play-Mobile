@@ -81,7 +81,7 @@ class LoginBrowserActivity : AppCompatActivity() {
                 SiteCookieJar.normalizeRootDomain(java.net.URI(targetUrl).host ?: "")
             }.getOrDefault("")
         }
-        desktopMode = provider == "amazon" || provider == "apple" || provider == "spotify"
+        desktopMode = provider == "amazon" || provider == "apple" || provider == "spotify" || provider == "site"
 
         val initialDecision = if (provider == "site") {
             ProviderNavigationPolicy.classifySiteLogin(targetUrl, siteDomain)

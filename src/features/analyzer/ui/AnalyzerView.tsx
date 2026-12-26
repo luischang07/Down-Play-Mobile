@@ -580,10 +580,10 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
       )}
 
       {authPrompt && onSignInForAuthPrompt && (
-        <div className="ws-panel p-3.5 border border-amber-500/35 bg-amber-500/10 flex flex-col gap-2.5 animate-slide-up">
+        <div className="ws-panel p-3.5 border border-amber-500/40 bg-amber-500/15 flex flex-col gap-2.5 animate-slide-up">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-start gap-2 text-xs text-amber-100 min-w-0">
-              <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 text-xs text-[var(--text-primary)] min-w-0">
+              <AlertCircle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
               <span className="leading-snug">{authPrompt.message}</span>
             </div>
             {onDismissAuthPrompt && (
@@ -591,7 +591,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
                 type="button"
                 onClick={onDismissAuthPrompt}
                 aria-label={t.common.close}
-                className="p-1 rounded-lg text-slate-400 hover:text-white flex-shrink-0"
+                className="p-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex-shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
