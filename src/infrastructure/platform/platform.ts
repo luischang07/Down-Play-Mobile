@@ -4,6 +4,7 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { PlatformType, VideoMetadata, DownloadTask, PlaylistEntry } from '../../shared/types';
 import { validateMediaUrl } from '../../features/analyzer/domain/supportedPlatforms';
+import { APP_VERSION } from '../../shared/lib/appVersion';
 import { isValidLoginProvider, resolveSafeLoginBrowserUrl } from '../../shared/lib/safeUrl';
 
 const ALLOWED_PLAYBACK_ACTIONS = new Set<'play' | 'pause' | 'next' | 'previous' | 'seekTo'>([
@@ -917,8 +918,30 @@ export class PlatformService {
   }
 
   public static async checkForAppUpdate(): Promise<AppUpdateHandle | null> {
-    // Disabled until a GitHub remote repository is configured in apkVersionCompare.ts
-    return null;
+    if (this.getPlatform() !== 'tauri') return null;
+    const info = await invoke<{ version: string; url: string; size: number; notes: string } | null>(
+      'check_app_update'
+    );
+    if (!info) return null;
+    return {
+      currentVersion: APP_VERSION,
+      version: info.version,
+      body: info.notes || undefined,
+      downloadAndInstall: async (onProgress) => {
+        const unlisten = await listen<number>('app-update-progress', (event) => {
+          onProgress?.(typeof event.payload === 'number' ? event.payload : null);
+        });
+        try {
+          await invoke('download_and_install_app_update', {
+            url: info.url,
+            version: info.version
+          });
+        } finally {
+          unlisten();
+        }
+      },
+      close: async () => {}
+    };
   }
 
   public static async relaunchApp(): Promise<void> {

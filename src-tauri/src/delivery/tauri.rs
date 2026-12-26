@@ -130,6 +130,26 @@ async fn test_cookies(
 }
 
 #[tauri::command]
+async fn check_app_update() -> Result<Option<crate::application::app_update::AppUpdateInfo>, String> {
+    crate::application::app_update::check(env!("CARGO_PKG_VERSION")).await
+}
+
+#[tauri::command]
+async fn download_and_install_app_update(
+    app: AppHandle,
+    url: String,
+    version: String,
+) -> Result<(), String> {
+    let path = crate::application::app_update::download(&app, &url, &version).await?;
+    let path = path.to_string_lossy().to_string();
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.downplay().install_apk(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_default_dir(app: AppHandle) -> Result<String, String> {
     if let Ok(dirs) = app.downplay().get_public_dirs() {
         if !dirs.music_dir.is_empty() {
@@ -1088,6 +1108,8 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            check_app_update,
+            download_and_install_app_update,
             get_video_info,
             start_download,
             cancel_download,

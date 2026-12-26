@@ -1,4 +1,4 @@
-export const GITHUB_REPO: string | null = null;
+export const GITHUB_REPO: string | null = 'luischang07/Down-Play-Mobile';
 
 /**
  * Compares two semver strings (`v1.12.1` vs `1.13.0`).

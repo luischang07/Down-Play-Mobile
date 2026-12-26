@@ -26,6 +26,7 @@ import {
 } from '../shared/lib/storageSanitizers';
 import { LanguageProvider } from './providers/LanguageContext';
 import { getLoadedTranslation, loadTranslation, normalizeLanguage } from '../shared/i18n/translations';
+import { GITHUB_REPO } from '../shared/lib/apkVersionCompare';
 import { MOBILE_SETTINGS_I18N } from '../shared/i18n/mobileSettingsI18n';
 import {
   AuthPromptTarget,
@@ -347,6 +348,8 @@ export const MobileApp: React.FC = () => {
   });
 
   const activeLanguage: Language = normalizeLanguage(settings.language);
+  const activeLanguageRef = useRef<Language>(activeLanguage);
+  activeLanguageRef.current = activeLanguage;
   useEffect(() => {
     void loadTranslation(activeLanguage);
   }, [activeLanguage]);
@@ -588,6 +591,44 @@ export const MobileApp: React.FC = () => {
       .then((st) => setEngineStatus(st))
       .catch(() => {});
   }, []);
+
+  // Auto-update: check GitHub on launch, download in background, then open the system installer
+  useEffect(() => {
+    if (!GITHUB_REPO || PlatformService.getPlatform() !== 'tauri') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const net = await PlatformService.getNetworkStatus().catch(() => null);
+        if (net && (!net.connected || net.isMetered)) return;
+        const update = await PlatformService.checkForAppUpdate();
+        if (!update || cancelled) {
+          await update?.close().catch(() => {});
+          return;
+        }
+        let attempted: string | null = null;
+        try {
+          attempted = localStorage.getItem('downplay_auto_update_attempt');
+        } catch {
+          // ignore
+        }
+        if (attempted === update.version) return;
+        try {
+          localStorage.setItem('downplay_auto_update_attempt', update.version);
+        } catch {
+          // ignore
+        }
+        const tr = getLoadedTranslation(activeLanguageRef.current);
+        showToast(tr.about.updateAvailable(update.version), 'success', 4000);
+        await update.downloadAndInstall();
+      } catch {
+        // Silent: manual check remains available in About
+      }
+    }, 6000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showToast]);
 
   // Mark app as opened and, for returning users, open directly on Library when media exists
   useEffect(() => {
