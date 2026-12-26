@@ -40,7 +40,12 @@ object NetscapeCookieWriter {
         defaultExpirySec: Long = (System.currentTimeMillis() / 1000L) + 86400L * 365L
     ): List<CookieEntry> {
         if (cookieHeader.isNullOrBlank()) return emptyList()
-        val normalizedDomain = if (domain.startsWith(".")) domain else ".$domain"
+        val cleanDomain = domain.trim().trimStart('.')
+        val isSubdomainHost =
+            cleanDomain.startsWith("www.", ignoreCase = true) ||
+                cleanDomain.startsWith("m.", ignoreCase = true)
+        val normalizedDomain = if (isSubdomainHost) cleanDomain else ".$cleanDomain"
+        val includeSubdomains = !isSubdomainHost
         val out = mutableListOf<CookieEntry>()
         for (rawPair in cookieHeader.split(';')) {
             val trimmed = rawPair.trim()
@@ -55,7 +60,7 @@ object NetscapeCookieWriter {
             out.add(
                 CookieEntry(
                     domain = normalizedDomain,
-                    includeSubdomains = true,
+                    includeSubdomains = includeSubdomains,
                     path = "/",
                     secure = isSecure,
                     expiresEpochSec = defaultExpirySec,
@@ -75,20 +80,23 @@ object NetscapeCookieWriter {
         if (content.isBlank()) return emptyList()
         val out = mutableListOf<CookieEntry>()
         for (rawLine in content.lineSequence()) {
-            val line = rawLine.trimEnd('\r')
-            if (line.isBlank()) continue
-            val httpOnly = line.startsWith("#HttpOnly_")
-            if (line.startsWith("#") && !httpOnly) continue
-            val body = if (httpOnly) line.removePrefix("#HttpOnly_") else line
+            val cleanHost = rawLine.trim()
+            if (cleanHost.isEmpty()) continue
+            val httpOnly = cleanHost.startsWith("#HttpOnly_")
+            val body = if (httpOnly) cleanHost.removePrefix("#HttpOnly_") else cleanHost
+            if (body.startsWith("#")) continue
             val parts = body.split('\t')
             if (parts.size < 7) continue
-            val domain = parts[0].trim()
+            val rawDom = parts[0].trim()
             val name = parts[5].trim()
-            if (domain.isEmpty() || name.isEmpty()) continue
+            if (rawDom.isEmpty() || name.isEmpty()) continue
+            val brokenSub = rawDom.startsWith(".www.") || rawDom.startsWith(".m.")
+            val domain = if (brokenSub) rawDom.substring(1) else rawDom
+            val includeSub = if (brokenSub) false else parts[1].trim().equals("TRUE", ignoreCase = true)
             out.add(
                 CookieEntry(
                     domain = domain,
-                    includeSubdomains = parts[1].trim().equals("TRUE", ignoreCase = true),
+                    includeSubdomains = includeSub,
                     path = parts[2].trim().ifEmpty { "/" },
                     secure = parts[3].trim().equals("TRUE", ignoreCase = true),
                     expiresEpochSec = parts[4].trim().toLongOrNull() ?: 0L,

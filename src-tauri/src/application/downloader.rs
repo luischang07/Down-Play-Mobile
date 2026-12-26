@@ -1022,6 +1022,27 @@ pub fn validate_cookies_file(raw: &str) -> Option<String> {
     }
 }
 
+const MOBILE_SITE_LOGIN_USER_AGENT: &str =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+fn append_mobile_site_cookie_client_args(
+    args: &mut Vec<String>,
+    target_url: &str,
+    cookies_file: Option<&str>,
+) {
+    let Some(file) = cookies_file else {
+        return;
+    };
+    if !file.ends_with("site_cookies.txt") {
+        return;
+    }
+    if target_url.contains("youtube.com") || target_url.contains("youtu.be") {
+        return;
+    }
+    args.push("--user-agent".into());
+    args.push(MOBILE_SITE_LOGIN_USER_AGENT.into());
+}
+
 /// Appends `--cookies <file>` (preferred) or `--cookies-from-browser <browser>` when valid.
 /// Returns `true` if any cookie argument was added.
 pub fn append_cookie_args(
@@ -1679,6 +1700,7 @@ pub async fn fetch_info(
     if let Some(ref file) = valid_cookies_file {
         args.push("--cookies".into());
         args.push(file.clone());
+        append_mobile_site_cookie_client_args(&mut args, &clean_url, Some(file.as_str()));
     } else if let Some(browser) = valid_cookies_browser {
         args.push("--cookies-from-browser".into());
         args.push(browser.into());
@@ -2131,6 +2153,7 @@ async fn resolve_unique_output_template(
         probe_args.push("youtube:player_skip=js".into());
     }
     append_cookie_args(&mut probe_args, cookies_file, cookies_browser);
+    append_mobile_site_cookie_client_args(&mut probe_args, url, cookies_file);
     append_js_runtime_args(&mut probe_args);
     if is_audio {
         probe_args.extend(["-x".into(), "--audio-format".into(), "mp3".into()]);
@@ -2476,6 +2499,7 @@ pub fn start_download(app: AppHandle, options: DownloadOptions) {
             "--windows-filenames".into(),
         ];
         append_cookie_args(&mut args, valid_cookies_file.as_deref(), valid_cookies_browser);
+        append_mobile_site_cookie_client_args(&mut args, &clean_url, valid_cookies_file.as_deref());
         append_js_runtime_args(&mut args);
         let clip_section = if !options.split_chapters.unwrap_or(false) {
             match (options.clip_start, options.clip_end) {
