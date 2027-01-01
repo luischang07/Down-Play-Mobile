@@ -13,8 +13,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -99,8 +97,6 @@ class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private lateinit var forwardingPlayer: RemoteWebViewPlayer
-    private lateinit var audioManager: AudioManager
-    private var focusRequest: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -142,7 +138,6 @@ class PlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(retryPlayRunnable)
         val wakesPlayback = cmd == "play" || cmd == "next" || cmd == "previous"
         if (wakesPlayback) {
-            requestAudioFocus()
             acquireWakeLock()
             isActivelyPlaying = true
             playbackActiveListener?.invoke(true)
@@ -165,19 +160,9 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                actionCallback?.invoke("pause", null)
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         forwardingPlayer = RemoteWebViewPlayer(Looper.getMainLooper()) { action, posMs ->
             wakeAndDispatchCommand(action, posMs)
         }
@@ -231,7 +216,6 @@ class PlaybackService : MediaSessionService() {
                 isActivelyPlaying = false
                 playbackActiveListener?.invoke(false)
                 releaseWakeLock()
-                abandonAudioFocus()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -282,7 +266,6 @@ class PlaybackService : MediaSessionService() {
 
                 if (isPlaying) {
                     mainHandler.removeCallbacks(retryPlayRunnable)
-                    requestAudioFocus()
                     acquireWakeLock()
                 } else {
                     releaseWakeLock()
@@ -327,7 +310,6 @@ class PlaybackService : MediaSessionService() {
         releaseWakeLock()
         serviceScope.cancel()
         runCatching { unregisterReceiver(noisyReceiver) }
-        abandonAudioFocus()
         mediaSession?.run {
             player.release()
             release()
@@ -640,25 +622,6 @@ class PlaybackService : MediaSessionService() {
 
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) runCatching { it.release() } }
-    }
-
-    private fun requestAudioFocus() {
-        if (focusRequest == null) {
-            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()
-        }
-        focusRequest?.let { audioManager.requestAudioFocus(it) }
-    }
-
-    private fun abandonAudioFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
     }
 
     private class RemoteWebViewPlayer(
